@@ -1,0 +1,90 @@
+# 候选列排序与 Mapping Context
+
+完全确定性的一步: 为每个字段 x 从源列 Y 中找出候选列并排序, 为每个源列 y 生成画像和样本, 打包成 `MappingContext` 交给 agent.
+
+```mermaid
+flowchart LR
+    pairs["每个 (x, y)"] --> ev[计算 Candidate Evidence]
+    ev --> filter{"parse_rate 达标<br/>且 y 非全空?"}
+    filter -->|否| drop[排除]
+    filter -->|是| sort["按 (name_tier, name_score, parse_rate) 排序"]
+    sort --> top[每个 x 保留前 N 个]
+    top --> ctx[MappingContext]
+    prof[每个 y 的 Column Profile] --> ctx
+```
+
+## 证据
+
+对每个 (x, y), 用 x 的 parser 解析 y 的每个值:
+
+- `parse_rate`: 非空值中解析成功的占比. y 全空时为 0.
+- `null_rate`: 空值占全部行的比例 (按 x 的 parser 的空值规则).
+- `distinct_rate`: 非空值中 distinct 值的占比. 只在 x `is_distinct` 时计算, 否则为 None.
+- `failed_examples`: 最多 5 个解析失败的原值, 去重.
+
+## 名字等级
+
+源列名和名字线索都按 `03-field-spec.md` 的规则归一化.
+
+| `name_tier` | 条件 | `name_score` |
+| --- | --- | --- |
+| 1 | y 的 compact 等于某个 tier 1 名字 (`field_name`, `display_name`, `candidate_columns`) 的 compact | 1.0 |
+| 2 | 某个 keyword 的 tokens 是 y 的 tokens 的连续子序列 | 1.0 |
+| 3 | y 的 compact 与所有 tier 1 名字的 compact 的最高相似度 >= `fuzzy_threshold` | 该相似度 |
+| 4 | 以上都不满足 | 0.0 |
+
+keyword 按 token 匹配而不是子串, 避免 `id` 命中 `paid`. 相似度用标准库 `difflib.SequenceMatcher` 的 ratio.
+
+## 过滤与排序
+
+1. 排除 `parse_rate < min_parse_rate` 的 y, 以及全空的 y. 剩下的是 x 的候选集.
+2. 按 `name_tier` 升序, `name_score` 降序, `parse_rate` 降序排序.
+3. 保留前 `max_candidates` 个. 候选集可以为空.
+
+`StrParser` 字段几乎能解析所有列, 值证据区分度很低, 主要靠名字等级和 agent 判断.
+
+## Column Profile
+
+每个 y 只算一次, 与 x 无关 (同一列会出现在多个 x 的候选中, 通过列名引用):
+
+- `null_count`: 按默认空值写法统计. `distinct_count`, `top_values`: 前 5 个非空值及频次.
+- `samples`: 最多 `sample_size` 个原始值. 行数不足时全取; 否则优先取非空值, 掺入最多 2 个空值; 用固定随机种子, 保证可复现.
+
+## 数据模型
+
+`min_parse_rate` 和 `fuzzy_threshold` 是全局默认值, 字段的 FieldSpec 上同名属性不为 None 时以字段的为准. 其余参数只有全局值.
+
+```python
+class RankingConfig(BaseModel):
+    min_parse_rate: float = 0.8            # 可被 FieldSpec 覆盖
+    fuzzy_threshold: float = 0.75          # 可被 FieldSpec 覆盖
+    max_candidates: int = 5
+    sample_size: int = 20
+    random_seed: int = 42
+
+class CandidateEvidence(BaseModel):
+    column: str
+    name_tier: int
+    name_score: float
+    parse_rate: float
+    null_rate: float
+    distinct_rate: float | None
+    failed_examples: list[str]
+
+class FieldContext(BaseModel):
+    field_name: str
+    spec: str                              # FieldSpec.render_for_agent()
+    candidates: list[CandidateEvidence]    # 已排序, 可能为空
+
+class ColumnProfile(BaseModel):
+    column: str
+    null_count: int
+    distinct_count: int
+    top_values: list[tuple[str, int]]
+    samples: list[str | None]
+
+class MappingContext(BaseModel):
+    n_rows: int
+    fields: list[FieldContext]             # 顺序同 Field Def Enum
+    columns: list[ColumnProfile]           # 全部源列, 不只是候选列
+```
