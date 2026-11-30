@@ -31,6 +31,11 @@ class PathEnum:
     path_license = dir_project_root / "LICENSE.txt"
     path_release_history = dir_project_root / "release-history.rst"
 
+    # Use Cases
+    dir_distributor_sales_data = (
+        dir_package / "use_cases" / "distributor_sales" / "data"
+    )
+
     # Virtual Environment
     dir_venv = dir_project_root / ".venv"
     dir_venv_bin = dir_venv / "bin"
