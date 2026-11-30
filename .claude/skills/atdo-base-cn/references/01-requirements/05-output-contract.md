@@ -1,0 +1,39 @@
+# 输出契约
+
+一次处理的输出是一个 Onboarding Result. 调用方通常只看 `status`, 再按需取其他部分.
+
+## status
+
+| status | 条件 | 干净表 |
+| --- | --- | --- |
+| success | Plan 无 issue, 执行无 ERROR, 无 quarantine 行, 无 warning | 有 |
+| partial | Plan 无 issue, 执行无 ERROR, 但有 quarantine 行或 warning | 有 |
+| needs_review | Plan 有未解决的 Mapping Issue | 无, 不执行 |
+| failed | 执行中有 ERROR 级失败 | 无 |
+
+## Mapping Plan
+
+- 每个目标字段在 Plan 中恰好出现一次: 要么是一条 Column Mapping, 要么出现在某条 Mapping Issue 里.
+- 每条 Column Mapping 带置信度 (0 到 1) 和人能读懂的依据.
+- Optional 字段可以明确声明 "无对应列"; required 字段不行.
+- 即使有 issue, 已确定的映射也要保留, 让人只处理剩下的部分.
+- 每条 Mapping Issue 说明涉及的字段和源列, 拿不准的原因, 以及给数据提供方的修改建议.
+
+## 干净表
+
+- 列名和列顺序与 Target Schema 一致, 类型与各字段的 parser 一致, 外加源文件行号列.
+- 未映射的 optional 字段整列为空.
+
+## Quarantine
+
+- 保留被隔离行的源文件行号, 全部原始值, 以及导致隔离的原因.
+
+## Finding
+
+- 每条 Finding 有严重程度, 类型, 涉及的字段和源列, 受影响的行号 (过多时截断并给出总数), 少量原始值样例, 以及采取的动作.
+- 大部分 Finding 由 Executor 自动生成, 不经过 LLM.
+
+## 给人看的报告
+
+- Onboarding Result 能渲染成一份 Markdown 报告: status, 映射表, issues, findings 摘要.
+- needs_review 时, 人看完报告就能知道该改源文件的哪里, 改完重新上传即可.
