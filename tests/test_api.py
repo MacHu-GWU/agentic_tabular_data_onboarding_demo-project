@@ -5,12 +5,6 @@ from agentic_tabular_data_onboarding_demo import api
 
 def test():
     _ = api
-    _ = api.DEFAULT_NAME
-    _ = api.add_two
-    _ = api.greet
-    _ = api.Greeter
-    _ = api.example_package_1
-    _ = api.example_package_1.multi_two
 
 
 if __name__ == "__main__":

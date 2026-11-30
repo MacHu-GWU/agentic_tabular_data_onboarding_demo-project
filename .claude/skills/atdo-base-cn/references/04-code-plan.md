@@ -76,7 +76,15 @@ flowchart LR
 - **m09**: 注入一个直接返回标答 Plan 的替身代替 agent 那一步, 跑通全流程.
 - **tests_int**: 用真实模型跑 5 个 mock 文件, 按 `01-requirements/07-risks-and-evaluation.md` 的指标对比标答. 手动运行.
     - 模型提供方是 AWS Bedrock: 测试里构造 Strands 的 `BedrockModel` 并注入, `core` 本身不出现任何 Bedrock 相关代码.
-    - AWS 凭证走 boto3 默认链 (环境变量或 `~/.aws` 中的 profile), 不写进代码. 模型 ID 和 region 从环境变量读取, 不写死; 未设置时跳过 tests_int.
+    - 默认值 (都可用环境变量覆盖):
+
+| 项 | 默认值 | 覆盖用的环境变量 |
+| --- | --- | --- |
+| AWS profile | `esc_app_dev_us_east_1` | `ATDO_AWS_PROFILE` |
+| region | `us-east-1` | `ATDO_AWS_REGION` |
+| 模型 | Claude Haiku 4.5, `us.anthropic.claude-haiku-4-5-20251001-v1:0` (跨区域 inference profile, 2026-11-30 在该账号中确认为 ACTIVE) | `ATDO_BEDROCK_MODEL_ID` |
+
+    - 凭证只来自 profile, 不写进代码. profile 不存在或拿不到凭证时跳过 tests_int, 不报错.
 
 ## 实现顺序
 

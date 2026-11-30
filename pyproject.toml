@@ -47,6 +47,10 @@ classifiers = [
 # --- Dependencies ---
 # Edit these lists, then ``mise run inst`` to update ``uv.lock`` and ``.venv``.
 dependencies = [
+    "pydantic>=2.14.4,<3.0.0", # data models
+    "polars>=2.2.0,<3.0.0", # raw and result tables
+    "fastexcel>=0.21.0,<0.22.0", # Excel engine for polars, pre-1.0 so capped at the minor
+    "strands-agents>=1.68.0,<2.0.0", # mapping agent
 ]
 
 # --- Optional dependencies (extras) ---
