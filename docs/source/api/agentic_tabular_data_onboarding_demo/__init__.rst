@@ -10,5 +10,7 @@ sub packages and modules
 .. toctree::
     :maxdepth: 1
 
+    core <core/__init__>
+    use_cases <use_cases/__init__>
     api <api>
     

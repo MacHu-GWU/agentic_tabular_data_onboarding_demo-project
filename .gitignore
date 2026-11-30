@@ -151,3 +151,6 @@ $RECYCLE.BIN/
 
 # Windows shortcuts
 *.lnk
+
+# outputs of tests_manual runs next to the mock files
+agentic_tabular_data_onboarding_demo/use_cases/*/data/*-onboarded-*

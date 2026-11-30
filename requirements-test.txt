@@ -58,3 +58,4 @@ urllib3==2.8.0
 uvicorn==0.55.0 ; sys_platform != 'emscripten'
 watchdog==6.0.0
 wrapt==2.5.2
+xlsxwriter==3.3.5

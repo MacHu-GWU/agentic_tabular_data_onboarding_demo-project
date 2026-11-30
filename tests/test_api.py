@@ -5,6 +5,8 @@ from agentic_tabular_data_onboarding_demo import api
 
 def test():
     _ = api
+    _ = api.core
+    _ = api.distributor_sales
 
 
 if __name__ == "__main__":
