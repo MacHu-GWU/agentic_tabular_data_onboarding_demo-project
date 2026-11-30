@@ -17,12 +17,13 @@ agentic_tabular_data_onboarding_demo/
         ├── __init__.py
         ├── api.py
         ├── schema.py              # OrderFields
-        ├── golden.py              # 每个 mock 文件的标答: 期望的 MappingPlan, status, finding 数
+        ├── golden.py              # 每个 mock 文件的标答 (GoldenCase): 期望的源列, 应成为 issue 的字段, status, issue 类型, quarantine 行数, finding 数; plan() 给出标答 Plan
         └── data/01-clean.tsv ... data/05-broken.tsv
 tests/
 ├── core/test_core_m01_parsers.py ... test_core_m09_onboard.py, all.py
 └── use_cases/distributor_sales/test_use_cases_distributor_sales_*.py, all.py
 tests_int/                         # 调用真实模型的端到端测试, 不进 CI
+tests_manual/onboard_file.py       # 手动跑一个文件, 输出报告和 Normalized Table (fire + rich)
 ```
 
 模板自带的 `example_module_1.py`, `example_package_1/` 及其测试和 api 导出, 在第一批真实代码落地时删除.
@@ -32,14 +33,14 @@ tests_int/                         # 调用真实模型的端到端测试, 不�
 | 模块 | 设计文档 | 主要名字 | 依赖 |
 | --- | --- | --- | --- |
 | `m01_parsers` | `02-value-parser.md` | `ParseResult`, `BaseParser`, `StrParser`, `IntParser`, `FloatParser`, `BoolParser`, `DateParser`, `DatetimeParser`, `EnumParser`, `AnyParser` | 无 |
-| `m02_field_spec` | `03-field-spec.md` | `Policy`, `FieldSpec`, `check_field_def_enum`, `tokenize_name`, `compact_name` | m01 |
-| `m03_read_table` | `04-raw-table-and-workspace.md` | `RawTable`, `read_table` | 无 |
-| `m04_workspace` | `04-raw-table-and-workspace.md` | `SqlResult`, `Workspace` | m03 |
-| `m05_candidates` | `05-candidate-ranking.md` | `RankingConfig`, `CandidateEvidence`, `FieldContext`, `ColumnProfile`, `MappingContext`, `compute_evidence`, `build_mapping_context` | m01, m02, m03 |
-| `m06_mapping_plan` | `06-mapping-agent.md` (输出模型), `07-plan-validation.md` | `ColumnMapping`, `MappingIssue`, `MappingPlan`, `ValidationConfig`, `validate_plan` | m02, m03 |
-| `m07_executor` | `08-executor-and-result.md` | `Finding`, `OnboardingResult`, `execute` | m01, m02, m03, m06 |
-| `m08_agent` | `06-mapping-agent.md` | `OnboardingSession` (工具), `build_system_prompt`, `run_mapping_agent` | m02, m03, m04, m05, m06 |
-| `m09_onboard` | `01-overview.md` | `OnboardingConfig`, `onboard` | 全部 |
+| `m02_field_spec` | `03-field-spec.md` | `Policy`, `FieldSpec`, `FieldDefEnumError`, `check_field_def_enum`, `iter_field_specs`, `tokenize_name`, `compact_name` | m01 |
+| `m03_read_table` | `04-raw-table-and-workspace.md` | `ROW_NO_COLUMN`, `FileFormat`, `RawTable`, `detect_file_format`, `read_table` | 无 |
+| `m04_workspace` | `04-raw-table-and-workspace.md` | `TABLE_NAME`, `SqlResult`, `Workspace` | m03 |
+| `m05_candidates` | `05-candidate-ranking.md` | `RankingConfig`, `CandidateEvidence`, `FieldContext`, `ColumnProfile`, `MappingContext`, `match_name`, `compute_evidence`, `rank_candidates`, `profile_column`, `build_mapping_context` | m01, m02, m03 |
+| `m06_mapping_plan` | `06-mapping-agent.md` (输出模型), `07-plan-validation.md` | `IssueKind`, `ColumnMapping`, `MappingIssue`, `MappingPlan`, `ValidationConfig`, `validate_plan` | m02, m03 |
+| `m07_executor` | `08-executor-and-result.md` | `Severity`, `FindingKind`, `Status`, `Finding`, `OnboardingResult`, `renamed_column_findings`, `execute`, `needs_review_result` | m01, m02, m03, m06 |
+| `m08_agent` | `06-mapping-agent.md` | `OnboardingSession` (工具), `METHOD_PROMPT`, `FieldDecision`, `AgentAnswer`, `plan_from_answer`, `build_system_prompt`, `build_user_prompt`, `build_agent`, `plan_from_result`, `no_plan_returned`, `run_mapping_agent` | m02, m03, m04, m05, m06 |
+| `m09_onboard` | `01-overview.md` | `MappingStep`, `OnboardingConfig`, `agent_mapping_step`, `onboard` (给 `model` 或 `mapping_step` 二选一) | 全部 |
 
 ```mermaid
 flowchart LR
@@ -63,7 +64,7 @@ flowchart LR
 | `fastexcel` | `>=0.21.0,<0.22.0` | polars 读 Excel 的引擎 |
 | `strands-agents` | `>=1.68.0,<2.0.0` | Mapping Agent |
 
-四者都放 `dependencies`. 版本为 2026-11-30 时 PyPI 最新版, 都支持 Python 3.11+.
+四者都放 `dependencies`. 另外 test extra 有 `xlsxwriter>=3.3.5,<4.0.0`, 只用来在测试里生成 .xlsx 文件. 版本为 2026-11-30 时 PyPI 最新版, 都支持 Python 3.11+.
 
 ## 测试策略
 
@@ -72,17 +73,17 @@ flowchart LR
 - **m01 到 m07**: 普通单元测试, 每个模块 100% 覆盖.
 - **m05 对 5 个 mock 文件**: 断言标答中每个字段的期望源列出现在候选集里, 且名字等级符合标答 (如 `02-renamed.tsv` 的 `Total ($)` 是 amount 的 tier 1).
 - **m06 和 m07 对 5 个 mock 文件**: 把 `golden.py` 里的标答 Plan 喂给校验和执行器, 断言 issue 类型, status, quarantine 行数, finding 数量. 这等于测试 "agent 答对时, 系统其余部分全对".
-- **m08**: 工具方法和系统提示词渲染做单元测试, 不启动模型. 真正调用模型的那一行标 `# pragma: no cover` (只在真实外部服务上运行, 符合覆盖率规则).
+- **m08**: 工具方法和系统提示词渲染做单元测试, 不启动模型. 真正调用模型的只有 `run_mapping_agent` 和 `agent_mapping_step` 内部的 step 两个函数, 整体标 `# pragma: no cover` (只在真实外部服务上运行, 符合覆盖率规则). 构建 agent 和解析结果都可离线测试.
 - **m09**: 注入一个直接返回标答 Plan 的替身代替 agent 那一步, 跑通全流程.
-- **tests_int**: 用真实模型跑 5 个 mock 文件, 按 `01-requirements/07-risks-and-evaluation.md` 的指标对比标答. 手动运行.
-    - 模型提供方是 AWS Bedrock: 测试里构造 Strands 的 `BedrockModel` 并注入, `core` 本身不出现任何 Bedrock 相关代码.
+- **tests_int** (`tests_int/core/test_core_m09_onboard.py`, 运行: `.venv/bin/pytest tests_int -s`): 用真实模型跑 5 个 mock 文件, 按 `01-requirements/07-risks-and-evaluation.md` 的指标对比标答. 手动运行.
+    - 模型提供方是 AWS Bedrock: `agentic_tabular_data_onboarding_demo/tests/bedrock.py` 的 `make_bedrock_model()` 构造 Strands 的 `BedrockModel`, tests_int 和 tests_manual 共用, 再注入 `onboard()`. `core` 本身不出现任何 Bedrock 相关代码.
     - 默认值 (都可用环境变量覆盖):
 
 | 项 | 默认值 | 覆盖用的环境变量 |
 | --- | --- | --- |
 | AWS profile | `esc_app_dev_us_east_1` | `ATDO_AWS_PROFILE` |
 | region | `us-east-1` | `ATDO_AWS_REGION` |
-| 模型 | Claude Haiku 4.5, `us.anthropic.claude-haiku-4-5-20251001-v1:0` (跨区域 inference profile, 2026-11-30 在该账号中确认为 ACTIVE) | `ATDO_BEDROCK_MODEL_ID` |
+| 模型 | Amazon Nova 2 Lite, `us.amazon.nova-2-lite-v1:0` (跨区域 inference profile, 2026-11-30 在该账号中确认为 ACTIVE). 换模型的理由见 `02-implementation-design/09-decisions.md` | `ATDO_BEDROCK_MODEL_ID` |
 
     - 凭证只来自 profile, 不写进代码. profile 不存在或拿不到凭证时跳过 tests_int, 不报错.
 
@@ -96,3 +97,16 @@ flowchart LR
 4. m05 及其 mock 文件测试.
 5. m06, m07, `golden.py` 及标答测试.
 6. m08, m09, tests_int.
+
+## tests_manual
+
+`tests_manual/onboard_file.py` 用真实模型跑一个文件, 用 rich 在终端打印报告:
+
+```bash
+.venv/bin/python tests_manual/onboard_file.py --file agentic_tabular_data_onboarding_demo/use_cases/distributor_sales/data/03-dirty-values.tsv
+```
+
+- `--file`: 绝对路径, 或相对 repo 根目录的路径. 可选 `--slug` (默认 `onboarded-<UTC 时间戳>`), `--model_id`, `--profile`, `--region`.
+- 在输入文件旁边写出 `<stem>-<slug>.tsv` (Normalized Table, 仅 success / partial) 和 `<stem>-<slug>.report.md`.
+- 报告四个 H2: Mapping Context (候选表 + 列画像 + 完整 JSON), Mapping Plan (映射, issues, findings), Mapped Table, Normalized Table. 表超过 30 行时取开头, 中间, 结尾各 10 行.
+- 输出文件名都含 `-onboarded-`, 已被 `.gitignore` 忽略, 也不会被打进 wheel.

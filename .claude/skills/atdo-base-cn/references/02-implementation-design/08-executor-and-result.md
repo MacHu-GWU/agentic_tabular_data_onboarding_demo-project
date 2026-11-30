@@ -55,10 +55,13 @@ class OnboardingResult(BaseModel):
     mapped_df: pl.DataFrame | None      # 以下三张仅 success / partial 有
     normalized_df: pl.DataFrame | None
     typed_df: pl.DataFrame | None
-    quarantine_df: pl.DataFrame | None  # _row_no + 全部原始列 + reason
+    quarantine_df: pl.DataFrame | None  # _row_no + 全部原始列 + _reason (如 "quantity: parse_failure", 多个原因用 "; " 连接)
     findings: list[Finding]
+    context: MappingContext | None      # agent 看到的 Mapping Context, 由 onboard 填入, 用于报告和审计
 
     def render_report(self) -> str: ...  # Markdown: status, 映射表, issues, findings 摘要
 ```
+
+needs_review 时不执行, 结果只带 Plan 和读表阶段的 info Finding (重复列名).
 
 Severity 由 policy 决定: `ERROR` -> error; `DROP_ROW`, `KEEP_FIRST`, `WARN` -> warning; `SET_NULL` 和读表阶段的提示 -> info. 注意 `SET_NULL` 是 info, 因此只有置空的结果仍可以是 success.

@@ -7,7 +7,7 @@ flowchart LR
     pairs["每个 (x, y)"] --> ev[计算 Candidate Evidence]
     ev --> filter{"parse_rate 达标<br/>且 y 非全空?"}
     filter -->|否| drop[排除]
-    filter -->|是| sort["按 (name_tier, name_score, parse_rate) 排序"]
+    filter -->|是| sort["按 (name_tier, name_score, parse_rate, distinct_rate) 排序"]
     sort --> top[每个 x 保留前 N 个]
     top --> ctx[MappingContext]
     prof[每个 y 的 Column Profile] --> ctx
@@ -38,7 +38,7 @@ keyword 按 token 匹配而不是子串, 避免 `id` 命中 `paid`. 相似度用
 ## 过滤与排序
 
 1. 排除 `parse_rate < min_parse_rate` 的 y, 以及全空的 y. 剩下的是 x 的候选集.
-2. 按 `name_tier` 升序, `name_score` 降序, `parse_rate` 降序排序.
+2. 按 `name_tier` 升序, `name_score` 降序, `parse_rate` 降序排序. 对 distinct 字段, 再按 `distinct_rate` 降序作为最后一级, 让唯一的列 (如主键) 在名字都对不上时排在前面. 仍相同时保持源列顺序.
 3. 保留前 `max_candidates` 个. 候选集可以为空.
 
 `StrParser` 字段几乎能解析所有列, 值证据区分度很低, 主要靠名字等级和 agent 判断.

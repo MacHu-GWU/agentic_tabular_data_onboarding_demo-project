@@ -6,7 +6,8 @@
 
 | 决策 | 选择 | 放弃的方案 | 理由 |
 | --- | --- | --- | --- |
-| Agent 输出什么 | 一次 structured output 返回 `MappingPlan` | 通过一系列决策工具逐步写入 Plan | 列对应是整体分配问题, 一次返回更简单, 更好测 |
+| Agent 输出什么 | 一次 structured output 返回扁平的 `AgentAnswer` (每字段一条决策), 代码转换成 `MappingPlan` | 直接返回嵌套的 `MappingPlan`; 通过一系列决策工具逐步写入 Plan | 列对应是整体分配问题, 一次返回更简单, 更好测. 2026-11-30 实测 Nova 2 Lite 对嵌套的 `MappingPlan` 反复传 `mappings: null`, 30 轮内交不出答案; 换成扁平结构后一次成功 |
+| 两列关系的证据 | 专门的确定性工具 `compare_columns`, 提示词要求关系说法必须引用其计数 | 让 agent 自己写 SQL 比较, 或只靠提示词 | 2026-11-30 实测 Haiku 4.5 在 `04-ambiguous.tsv` 上编造 "Date 1 始终更早" (实际 13 早 12 晚); 用 SQL 比较 `MM/DD/YYYY` 字符串本身也不可靠 |
 | 候选列从哪来 | 确定性代码先算好并排序 | agent 从零探索 | 精调过的上下文, 工具调用更少, 结果更稳定 |
 | 解析歧义 (MDY / DMY 等) | schema 作者在 parser 配置里决定 | parser 暴露 options 由 agent 选 | 业务规则由人写死更确定 |
 | 枚举值归一 | value_map 写死在 parser 里 | agent 现场写 value map | 同上. 映射不到的值就是解析失败 |
@@ -18,6 +19,7 @@
 | 最终执行由谁触发 | 调用方代码 | agent 调用执行工具 | 正确性不依赖 agent 的行为 |
 | 不确定时怎么办 | 写 issue, 结果为 needs_review | 总是选最可能的一个 | 静默错误映射代价最大 |
 | 规则与策略 | 分开声明 | 写在一起 | 同一规则在不同业务下容忍度不同 |
+| 默认模型 | Amazon Nova 2 Lite (`us.amazon.nova-2-lite-v1:0`), 由调用方注入 | Claude Haiku 4.5 | 2026-11-30 tests_int 实测: Nova 2 Lite 5/5 通过 (37 秒); Haiku 4.5 即便有 `compare_columns` 的正确计数仍在 04 上静默选了 Date 1, 并在 02 上把状态列过度报成 issue |
 | 命名 | Mapping Plan | Parse Plan | Plan 只有对应关系, 没有解析逻辑 |
 | 是否有跳过 agent 的快速通道 | 没有, 每次都由 agent 仲裁全部字段 | 名字和值证据都完美时跳过 agent | 输入数据非常不可控, 看似完美的匹配也需要整体复核 |
 | 阈值的粒度 | 全局默认值, 每个字段可单独覆盖 | 只有全局值 | 不同字段的脏值容忍度和区分难度不同 |
