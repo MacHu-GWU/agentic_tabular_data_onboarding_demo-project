@@ -35,9 +35,10 @@ flowchart TD
 | Mapping Agent | `MappingContext`, Workspace, Field Def Enum, 注入的 model | `MappingPlan` | 是 | `06-mapping-agent.md` |
 | Plan 校验 | `MappingPlan`, Field Def Enum, 源列名 | 补充了 issue 的 `MappingPlan` | 否 | `07-plan-validation.md` |
 | 执行 | Raw Table, `MappingPlan`, Field Def Enum | `OnboardingResult` | 否 | `08-executor-and-result.md` |
+| 报告 (可选) | `OnboardingResult`, 输出路径 | Markdown 报告, Normalized Table TSV | 否 | `10-report.md` |
 
 只有 Mapping Agent 一个阶段调用 LLM. 其余阶段都可以脱离模型单独测试.
 
 ## 文档顺序
 
-编号越小越底层: 值解析器 (`02`) 不依赖任何东西; Field Spec (`03`) 依赖值解析器; 之后各阶段按流程顺序排列. 设计决策集中在 `09-decisions.md`.
+编号越小越底层: 值解析器 (`02`) 不依赖任何东西; Field Spec (`03`) 依赖值解析器; 之后各阶段按流程顺序排列. 设计决策集中在 `09-decisions.md`. 可选的报告在 `10-report.md`, 核心流程不依赖它.

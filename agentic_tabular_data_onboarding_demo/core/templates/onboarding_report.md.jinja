@@ -1,0 +1,128 @@
+{#-
+Onboarding report. Variables: source_name, source_path, model_id, result
+(OnboardingResult), context (MappingContext or None), mapped and normalized
+(TableSample or None), profile_samples. Filters: cell (a data value: shows
+*null* and *empty*), text (any other value, escaped), num (two decimals).
+-#}
+{%- macro table(header, rows, data=false) -%}
+{{ "| " ~ (header | join(" | ")) ~ " |" }}
+{{ "|" ~ (" --- |" * (header | length)) }}
+{% for row in rows %}
+{{ "| " ~ (row | map("cell" if data else "text") | join(" | ")) ~ " |" }}
+{% endfor %}
+{%- endmacro -%}
+
+{%- macro sample(title, view) -%}
+## {{ title }}
+
+{% if view is none %}
+Not produced: status is {{ result.status }}.
+{% else %}
+{% if view.segments | length == 1 %}
+All {{ view.total_rows }} rows.
+{% else %}
+{{ view.shown_rows }} of {{ view.total_rows }} rows: start, middle, and end.
+{% endif %}
+
+{% set rows = [] %}
+{% for segment in view.segments %}
+{% if not loop.first %}{% set _ = rows.append(["..."] * (view.header | length)) %}{% endif %}
+{% for row in segment %}{% set _ = rows.append(row) %}{% endfor %}
+{% endfor %}
+{{ table(view.header, rows, data=true) }}
+{% endif %}
+{%- endmacro -%}
+
+# Onboarding report: `{{ source_name }}`
+
+- Source: `{{ source_path }}`
+{% if model_id %}
+- Model: `{{ model_id }}`
+{% endif %}
+- Status: **{{ result.status }}**
+
+## 1. Mapping Context
+
+{% if context is none %}
+Not available.
+{% else %}
+Source rows: {{ context.n_rows }}
+
+{% for field in context.fields %}
+### Field `{{ field.field_name }}`
+
+{% if field.candidates %}
+{% set rows = [] %}
+{% for c in field.candidates %}
+{% set _ = rows.append([loop.index, "`" ~ c.column ~ "`", c.name_tier, c.name_score | num, c.parse_rate | num, c.null_rate | num, "" if c.distinct_rate is none else c.distinct_rate | num, c.failed_examples | join(", ")]) %}
+{% endfor %}
+{{ table(["rank", "column", "tier", "name score", "parse rate", "null rate", "distinct", "failed examples"], rows) }}
+{% else %}
+No candidate column.
+{% endif %}
+
+{% endfor %}
+### Column profiles
+
+{% set rows = [] %}
+{% for p in context.columns %}
+{% set top = [] %}{% for value, count in p.top_values %}{% set _ = top.append(value ~ " (" ~ count ~ ")") %}{% endfor %}
+{% set samples = [] %}{% for value in p.samples[:profile_samples] %}{% set _ = samples.append(value | cell) %}{% endfor %}
+{% set _ = rows.append(["`" ~ p.column ~ "`", p.null_count, p.distinct_count, top | join(", "), samples | join(", ")]) %}
+{% endfor %}
+{{ table(["column", "nulls", "distinct", "top values", "first samples"], rows) }}
+
+### Full JSON sent to the agent
+
+```json
+{{ context.model_dump_json(indent=2) }}
+```
+{% endif %}
+
+## 2. Mapping Plan
+
+Status: **{{ result.status }}**
+
+### Mappings
+
+{% set rows = [] %}
+{% for m in result.plan.mappings %}
+{% set _ = rows.append([m.field_name, "(none)" if m.source_column is none else "`" ~ m.source_column ~ "`", m.confidence | num, m.rationale]) %}
+{% endfor %}
+{% if rows %}
+{{ table(["field", "source column", "confidence", "rationale"], rows) }}
+{% else %}
+None.
+{% endif %}
+
+### Issues
+
+{% if result.plan.issues %}
+{% set rows = [] %}
+{% for i in result.plan.issues %}
+{% set _ = rows.append([i.field_name or "(plan)", i.kind, i.candidates | join(", "), i.message, i.suggestion]) %}
+{% endfor %}
+{{ table(["field", "kind", "columns", "message", "suggestion"], rows) }}
+{% else %}
+None.
+{% endif %}
+
+### Findings
+
+{% if result.findings %}
+{% set rows = [] %}
+{% for f in result.findings %}
+{% set _ = rows.append([f.severity, f.kind, f.field_name or "", f.affected_count, f.row_nos | join(", "), f.examples | join(", "), f.action_taken]) %}
+{% endfor %}
+{{ table(["severity", "kind", "field", "count", "rows", "examples", "action"], rows) }}
+{% else %}
+None.
+{% endif %}
+{% if result.quarantine_df is not none %}
+
+Quarantined rows: {{ result.quarantine_df.height }}
+{% endif %}
+
+{{ sample("3. Mapped Table", mapped) }}
+
+{{ sample("4. Normalized Table", normalized) }}

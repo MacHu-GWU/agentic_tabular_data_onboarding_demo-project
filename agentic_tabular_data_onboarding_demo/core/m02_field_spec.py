@@ -63,13 +63,13 @@ class Policy(str, enum.Enum):
     What to do when a cell or row fails a check.
     """
 
-    ERROR = "error"  #: Fail the whole run.
-    DROP_ROW = "drop_row"  #: Move the whole row to quarantine.
-    SET_NULL = (
-        "set_null"  #: Set the cell to null and keep the row. Only for nullable fields.
-    )
-    KEEP_FIRST = "keep_first"  #: For duplicates only: keep the earliest row, quarantine the others.
-    WARN = "warn"  #: Keep the row and only record a finding.
+    # fmt: off
+    ERROR = "error"  # Fail the whole run.
+    DROP_ROW = "drop_row"  # Move the whole row to quarantine.
+    SET_NULL = "set_null"  # Set the cell to null and keep the row. Only for nullable fields.
+    KEEP_FIRST = "keep_first"  # For duplicates only: keep the earliest row, quarantine the others.
+    WARN = "warn"  # Keep the row and only record a finding.
+    # fmt: on
 
 
 class FieldSpec(BaseModel):

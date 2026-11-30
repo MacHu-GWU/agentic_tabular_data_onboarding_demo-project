@@ -58,6 +58,11 @@ dependencies = [
 # Each one must support every Python version in ``requires-python``.
 [project.optional-dependencies]
 
+# optional Markdown report rendering of core.m10_report
+report = [
+    "jinja2>=3.1.6,<4.0.0", # report templates
+]
+
 # local development
 dev = [
     "rich>=14.3.4,<15.0.0", # pretty terminal output in tests_manual
@@ -69,6 +74,7 @@ test = [
     "pytest>=9.1.1,<10.0.0",
     "pytest-cov>=7.1.0,<8.0.0",
     "xlsxwriter>=3.3.5,<4.0.0", # writes .xlsx fixtures to test Excel reading
+    "jinja2>=3.1.6,<4.0.0", # tests of core.m10_report; same as the report extra
 ]
 
 # docs build
@@ -117,7 +123,10 @@ exclude = [
 
 # mock data files shipped with the demo use cases
 [tool.setuptools.package-data]
-agentic_tabular_data_onboarding_demo = ["use_cases/*/data/*.tsv"]
+agentic_tabular_data_onboarding_demo = [
+    "core/templates/*.jinja", # report templates
+    "use_cases/*/data/*.tsv",
+]
 
 # outputs of tests_manual runs written next to the mock files
 [tool.setuptools.exclude-package-data]

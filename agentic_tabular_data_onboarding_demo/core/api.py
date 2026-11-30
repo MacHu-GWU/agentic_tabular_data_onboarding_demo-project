@@ -70,3 +70,14 @@ from .m09_onboard import MappingStep
 from .m09_onboard import OnboardingConfig
 from .m09_onboard import agent_mapping_step
 from .m09_onboard import onboard
+from .m10_report import DEFAULT_TEMPLATE_PATH
+from .m10_report import TableSample
+from .m10_report import ReportPaths
+from .m10_report import sample_table
+from .m10_report import default_slug
+from .m10_report import make_report_paths
+from .m10_report import markdown_cell
+from .m10_report import markdown_text
+from .m10_report import tidy_markdown
+from .m10_report import render_report
+from .m10_report import write_report

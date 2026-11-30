@@ -11,7 +11,8 @@ agentic_tabular_data_onboarding_demo/
 ├── core/                          # 通用框架, 不依赖包内 core/ 以外的模块
 │   ├── __init__.py
 │   ├── api.py
-│   ├── m01_parsers.py ... m09_onboard.py
+│   ├── m01_parsers.py ... m10_report.py
+│   └── templates/onboarding_report.md.jinja   # m10 的默认报告模板
 └── use_cases/
     └── distributor_sales/         # 03-test-use-case 的落地, 依赖 core
         ├── __init__.py
@@ -40,6 +41,7 @@ tests_manual/onboard_file.py       # 手动跑一个文件, 输出报告和 Norm
 | `m06_mapping_plan` | `06-mapping-agent.md` (输出模型), `07-plan-validation.md` | `IssueKind`, `ColumnMapping`, `MappingIssue`, `MappingPlan`, `ValidationConfig`, `validate_plan` | m02, m03 |
 | `m07_executor` | `08-executor-and-result.md` | `Severity`, `FindingKind`, `Status`, `Finding`, `OnboardingResult`, `renamed_column_findings`, `execute`, `needs_review_result` | m01, m02, m03, m06 |
 | `m08_agent` | `06-mapping-agent.md` | `OnboardingSession` (工具), `METHOD_PROMPT`, `FieldDecision`, `AgentAnswer`, `plan_from_answer`, `build_system_prompt`, `build_user_prompt`, `build_agent`, `plan_from_result`, `no_plan_returned`, `run_mapping_agent` | m02, m03, m04, m05, m06 |
+| `m10_report` (可选) | `10-report.md` | `TableSample`, `ReportPaths`, `sample_table`, `default_slug`, `make_report_paths`, `markdown_cell`, `markdown_text`, `tidy_markdown`, `render_report`, `write_report` | m07 |
 | `m09_onboard` | `01-overview.md` | `MappingStep`, `OnboardingConfig`, `agent_mapping_step`, `onboard` (给 `model` 或 `mapping_step` 二选一) | 全部 |
 
 ```mermaid
@@ -64,7 +66,11 @@ flowchart LR
 | `fastexcel` | `>=0.21.0,<0.22.0` | polars 读 Excel 的引擎 |
 | `strands-agents` | `>=1.68.0,<2.0.0` | Mapping Agent |
 
-四者都放 `dependencies`. 另外 test extra 有 `xlsxwriter>=3.3.5,<4.0.0`, 只用来在测试里生成 .xlsx 文件. 版本为 2026-11-30 时 PyPI 最新版, 都支持 Python 3.11+.
+四者都放 `dependencies`. 另外:
+
+- `report` extra: `jinja2>=3.1.6,<4.0.0`, 只有 `m10_report` 渲染报告时才导入; 核心流程不需要它.
+- test extra: `xlsxwriter>=3.3.5,<4.0.0` (测试里生成 .xlsx), `jinja2` (测试 `m10_report`, CI 只装 test extra).
+- dev extra: `rich`, `fire` (tests_manual 脚本). 版本为 2026-11-30 时 PyPI 最新版, 都支持 Python 3.11+.
 
 ## 测试策略
 
@@ -100,13 +106,12 @@ flowchart LR
 
 ## tests_manual
 
-`tests_manual/onboard_file.py` 用真实模型跑一个文件, 用 rich 在终端打印报告:
+`tests_manual/onboard_file.py` 用真实模型跑一个文件, 只做参数解析和打印; 报告的渲染和写文件都由 `core/m10_report` 完成 (设计见 `02-implementation-design/10-report.md`):
 
 ```bash
 .venv/bin/python tests_manual/onboard_file.py --file agentic_tabular_data_onboarding_demo/use_cases/distributor_sales/data/03-dirty-values.tsv
 ```
 
-- `--file`: 绝对路径, 或相对 repo 根目录的路径. 可选 `--slug` (默认 `onboarded-<UTC 时间戳>`), `--model_id`, `--profile`, `--region`.
-- 在输入文件旁边写出 `<stem>-<slug>.tsv` (Normalized Table, 仅 success / partial) 和 `<stem>-<slug>.report.md`.
-- 报告四个 H2: Mapping Context (候选表 + 列画像 + 完整 JSON), Mapping Plan (映射, issues, findings), Mapped Table, Normalized Table. 表超过 30 行时取开头, 中间, 结尾各 10 行.
-- 输出文件名都含 `-onboarded-`, 已被 `.gitignore` 忽略, 也不会被打进 wheel.
+- `--file`: 绝对路径, 或相对 repo 根目录的路径. 可选 `--slug` (默认 `onboarded-<UTC 时间戳>`), `--output_dir` (默认源文件所在目录), `--model_id`, `--profile`, `--region`.
+- 写出 `<stem>-<slug>.report.md`, success / partial 时再写出 `<stem>-<slug>.tsv` (Normalized Table), 然后用 rich 在终端打印报告.
+- 默认 slug 的文件名都含 `-onboarded-`, 已被 `.gitignore` 忽略, 也不会被打进 wheel.

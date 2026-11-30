@@ -35,6 +35,7 @@ atdo 是 Agentic Tabular Data Onboarding 的缩写. 本 repo (`agentic_tabular_d
 - `07-plan-validation.md`: 对 agent 输出的确定性校验.
 - `08-executor-and-result.md`: 执行顺序, status 判定, `Finding`, `OnboardingResult`.
 - `09-decisions.md`: 决策记录, 第一版不做的事. 改设计前先读.
+- `10-report.md`: 可选的 Markdown 报告: Jinja2 模板, 报告结构, 表格抽样, 输出路径参数化.
 
 ### `references/03-test-use-case/`: demo 和测试共用的模拟业务
 

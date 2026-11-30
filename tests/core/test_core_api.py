@@ -71,6 +71,17 @@ def test():
     _ = api.OnboardingConfig
     _ = api.agent_mapping_step
     _ = api.onboard
+    _ = api.DEFAULT_TEMPLATE_PATH
+    _ = api.TableSample
+    _ = api.ReportPaths
+    _ = api.sample_table
+    _ = api.default_slug
+    _ = api.make_report_paths
+    _ = api.markdown_cell
+    _ = api.markdown_text
+    _ = api.tidy_markdown
+    _ = api.render_report
+    _ = api.write_report
 
 
 if __name__ == "__main__":
