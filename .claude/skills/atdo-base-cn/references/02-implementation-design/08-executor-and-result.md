@@ -3,17 +3,21 @@
 ## Executor
 
 - **输入**: Raw Table, 已 resolved 的 `MappingPlan`, Field Def Enum.
-- **输出**: 干净表, quarantine 表, Finding 列表.
+- **输出**: Mapped Table, Normalized Table, Typed Table, quarantine 表, Finding 列表. 四种数据形态的定义见 `../01-requirements/05-data-lifecycle.md`.
 - 不调用 LLM. 尽量逐列向量化, 不写 Python 逐行循环可以避免的地方.
 
 处理顺序:
 
-1. 对每个已映射字段, 用其 parser 解析对应源列. 失败的单元格按 `on_parse_error` 处理.
+1. 对每个已映射字段, 用其 parser 解析对应源列, 得到每个单元格的 `ParseResult`. 解析失败的单元格按 `on_parse_error` 处理.
 2. 对 `is_nullable=False` 的字段, 空值按 `on_null` 处理.
 3. 对 `is_distinct=True` 的字段, 重复值按 `on_duplicate` 处理. `KEEP_FIRST` 按 `_row_no` 保留最早的一行.
 4. 已进 quarantine 的行不参与后续步骤的判断.
-5. 未映射的 optional 字段整列为 null.
-6. 输出列为 `_row_no` + Field Def Enum 的全部字段, 顺序同声明顺序, 类型同各字段的 parser.
+5. 剩下的就是被接受的行, 由它们生成三张结果表, 列都是 `_row_no` + Field Def Enum 的全部字段, 顺序同声明顺序, 未映射的 optional 字段整列为 null:
+    - **Typed Table**: 解析后的值, 列类型为各 parser 的 `dtype()`.
+    - **Normalized Table**: Typed Table 的每个值经 `to_canonical()` 得到的字符串.
+    - **Mapped Table**: 映射到的源列中的原始字符串, 不做任何处理.
+
+单元格级的失败策略只影响 Normalized 和 Typed Table: `SET_NULL` 和解析失败时的 `WARN` 都让该单元格在这两张表中为 null, 而 Mapped Table 保留原值. 重复值的 `WARN` 保留所有重复行.
 
 每一次 `DROP_ROW`, `SET_NULL`, `KEEP_FIRST`, `WARN` 都按 (字段, 失败类型) 聚合产生一条 Finding. 任何 `ERROR` 让结果为 failed.
 
@@ -48,7 +52,9 @@ class Finding(BaseModel):
 class OnboardingResult(BaseModel):
     status: T.Literal["success", "partial", "needs_review", "failed"]
     plan: MappingPlan
-    clean_df: pl.DataFrame | None       # 仅 success / partial
+    mapped_df: pl.DataFrame | None      # 以下三张仅 success / partial 有
+    normalized_df: pl.DataFrame | None
+    typed_df: pl.DataFrame | None
     quarantine_df: pl.DataFrame | None  # _row_no + 全部原始列 + reason
     findings: list[Finding]
 

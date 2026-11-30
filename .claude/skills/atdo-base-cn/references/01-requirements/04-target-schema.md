@@ -4,7 +4,7 @@
 
 ## 1. 身份
 
-- `field_name`: snake_case 的标准字段名, 也是干净表的列名.
+- `field_name`: snake_case 的标准字段名, 也是结果表的列名.
 - `display_name`: 给人看的名字.
 - `description`: 业务含义, 会渲染给 agent.
 
@@ -39,7 +39,7 @@
 | DROP_ROW | 整行移入 quarantine | |
 | SET_NULL | 该单元格置空, 行保留 | 只对 nullable 字段合法 |
 | KEEP_FIRST | 保留第一次出现的行, 其余进 quarantine | 只用于重复值 |
-| WARN | 保留原值, 只记 Finding | |
+| WARN | 行保留, 只记 Finding. 解析失败时原值只保留在 Mapped Table 中 | 用于解析失败时只对 nullable 字段合法 |
 
 ## 阈值覆盖
 

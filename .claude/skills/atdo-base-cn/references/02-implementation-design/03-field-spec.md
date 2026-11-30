@@ -45,11 +45,11 @@ class FieldSpec(BaseModel):                     # frozen
 
 | 属性 | 含义 | 使用方 |
 | --- | --- | --- |
-| `field_name` | snake_case 标准名, 干净表的列名, 也是 Plan 中引用字段的 key. 必须等于 Enum 成员名. 自动算作一个 tier 1 名字 | 全部 |
+| `field_name` | snake_case 标准名, 结果表的列名, 也是 Plan 中引用字段的 key. 必须等于 Enum 成员名. 自动算作一个 tier 1 名字 | 全部 |
 | `display_name` | 给人看的名字, 用于报告. 自动算作一个 tier 1 名字 | R, A, 报告 |
 | `description` | 业务含义, 原样渲染给 agent. 应写清楚这个字段是什么, 容易和哪个字段混淆, 如何区分. 不另设 playbook 属性 | A |
 | `parser` | 值解析器及其业务容忍配置, 决定目标类型. 见 `02-value-parser.md` | R, A, V, E |
-| `required` | True: 必须在源表中找到对应列, 找不到则 needs_review. False: 允许 Plan 声明 "无对应列", 干净表中整列为 null | A, V |
+| `required` | True: 必须在源表中找到对应列, 找不到则 needs_review. False: 允许 Plan 声明 "无对应列", 结果表中整列为 null | A, V |
 | `is_nullable` | 找到对应列之后, 单元格能否为空. 与 `required` 独立. False 时空值按 `on_null` 处理 | A, E |
 | `is_distinct` | 非空值必须唯一. 空值之间不算重复. True 时重复值按 `on_duplicate` 处理 | R, A, E |
 | `is_identifier` | 主键, 每个 schema 恰好一个. 要求 required, 非 nullable, distinct 三者都显式写对, 不自动推出, 由自检保证. 用于定位行, 且执行前额外检查一次唯一性 | A, V, E |
@@ -66,7 +66,7 @@ class FieldSpec(BaseModel):                     # frozen
 
 ## Field Def Enum
 
-每个业务定义一个 `enum.Enum` 子类, 成员名等于字段名, 成员值是 `FieldSpec`. 成员声明顺序就是干净表的列顺序, 也是渲染给 agent 的顺序.
+每个业务定义一个 `enum.Enum` 子类, 成员名等于字段名, 成员值是 `FieldSpec`. 成员声明顺序就是结果表的列顺序, 也是渲染给 agent 的顺序.
 
 ```python
 class OrderFields(enum.Enum):
@@ -91,7 +91,7 @@ Field Def Enum 在使用前必须通过自检, 任何一条不满足都报错并
 - 每个成员名等于其 `field_name`, 且是 snake_case.
 - 有且只有一个 `is_identifier=True` 的字段, 它必须 `required=True`, `is_nullable=False`, `is_distinct=True`.
 - `on_null` 不能是 `SET_NULL` 或 `KEEP_FIRST`.
-- `on_parse_error` 不能是 `KEEP_FIRST`; 为 `SET_NULL` 时字段必须 nullable.
+- `on_parse_error` 不能是 `KEEP_FIRST`; 为 `SET_NULL` 或 `WARN` 时字段必须 nullable (这两种策略都会让 Typed Table 中出现 null).
 - `on_duplicate` 不能是 `SET_NULL`.
 - 三个阈值不为 None 时必须在 0 到 1 之间.
 - 每个字段的 tier 1 名字 (`field_name`, `display_name`, `candidate_columns`) 归一化后, 不能和另一个字段的 tier 1 名字重复.

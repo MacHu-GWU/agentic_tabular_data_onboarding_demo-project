@@ -4,7 +4,7 @@
 
 ## status
 
-| status | 条件 | 干净表 |
+| status | 条件 | Mapped / Normalized / Typed Table |
 | --- | --- | --- |
 | success | Plan 无 issue, 执行无 ERROR, 无 quarantine 行, 无 warning | 有 |
 | partial | Plan 无 issue, 执行无 ERROR, 但有 quarantine 行或 warning | 有 |
@@ -19,10 +19,9 @@
 - 即使有 issue, 已确定的映射也要保留, 让人只处理剩下的部分.
 - 每条 Mapping Issue 说明涉及的字段和源列, 拿不准的原因, 以及给数据提供方的修改建议.
 
-## 干净表
+## 结果表
 
-- 列名和列顺序与 Target Schema 一致, 类型与各字段的 parser 一致, 外加源文件行号列.
-- 未映射的 optional 字段整列为空.
+- Mapped Table, Normalized Table, Typed Table 三者都给出, 要求见 `05-data-lifecycle.md`.
 
 ## Quarantine
 
