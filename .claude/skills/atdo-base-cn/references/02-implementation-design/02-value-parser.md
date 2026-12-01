@@ -33,8 +33,8 @@ class FloatParser(BaseParser):
     allow_percent: bool = False
 
 class BoolParser(BaseParser):
-    true_tokens: tuple[str, ...]
-    false_tokens: tuple[str, ...]
+    true_tokens: tuple[str, ...] = ("true", "yes", "y", "1")
+    false_tokens: tuple[str, ...] = ("false", "no", "n", "0")   # 与 true_tokens 不能重叠
 
 class DateParser(BaseParser):
     formats: tuple[str, ...]                 # strptime 格式, 按顺序尝试
@@ -75,4 +75,4 @@ AnyParser = StrParser | IntParser | ... | EnumParser   # 以 kind 为判别字�
 | datetime | `pl.Datetime` | ISO 8601, 如 `2026-10-05T14:30:00`, 有时区时带偏移 |
 | enum | `pl.Enum(values)` | 标准枚举值 |
 
-- `describe()` 返回一句话, 例如 "date, formats: %Y-%m-%d, %m/%d/%Y".
+- `describe()` 返回一句话, 例如 "date, formats tried in order: %Y-%m-%d, %m/%d/%Y".

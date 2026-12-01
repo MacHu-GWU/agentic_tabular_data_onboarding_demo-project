@@ -48,11 +48,11 @@ keyword 按 token 匹配而不是子串, 避免 `id` 命中 `paid`. 相似度用
 每个 y 只算一次, 与 x 无关 (同一列会出现在多个 x 的候选中, 通过列名引用):
 
 - `null_count`: 按默认空值写法统计. `distinct_count`, `top_values`: 前 5 个非空值及频次.
-- `samples`: 最多 `sample_size` 个原始值. 行数不足时全取; 否则优先取非空值, 掺入最多 2 个空值; 用固定随机种子, 保证可复现.
+- `samples`: 行数不超过 `sample_size` 时全取; 否则取 `sample_size` 行, 最多 2 个空值, 其余为非空值, 非空值不够时用空值补足. 随机种子由全局种子和列名决定, 保证可复现, 结果按行号排序.
 
 ## 数据模型
 
-`min_parse_rate` 和 `fuzzy_threshold` 是全局默认值, 字段的 FieldSpec 上同名属性不为 None 时以字段的为准. 其余参数只有全局值.
+`min_parse_rate` 和 `fuzzy_threshold` 是全局默认值, 字段的 FieldSpec 上同名属性不为 None 时以字段的为准. 用到它们的每个地方 (排序, 探索工具, Plan 校验, 问题证据) 都通过 `RankingConfig` 取某个字段的有效值, 不各自判断. 其余参数只有全局值.
 
 ```python
 class RankingConfig(BaseModel):
@@ -61,6 +61,9 @@ class RankingConfig(BaseModel):
     max_candidates: int = 5
     sample_size: int = 20
     random_seed: int = 42
+
+    def min_parse_rate_for(self, spec: FieldSpec) -> float: ...   # 字段覆盖值优先
+    def fuzzy_threshold_for(self, spec: FieldSpec) -> float: ...
 
 class CandidateEvidence(BaseModel):
     column: str
@@ -90,7 +93,7 @@ class MappingContext(BaseModel):
 
 ## 列比较
 
-把两个源列用同一个字段的 parser 解析后逐行比较. agent 的工具和问题证据 (`07`) 都用它.
+把两个源列用同一个字段的 parser 解析后逐行比较. agent 的工具 (`06`) 和问题证据 (`07`) 都用它; 放在这里, 是因为它和 Candidate Evidence 一样是对源列的确定性度量.
 
 ```python
 class ColumnComparison(BaseModel):
@@ -108,4 +111,4 @@ class ColumnComparison(BaseModel):
 
 ## 字段说明的写法
 
-`MappingContext` 这棵 model 树 (以及 `ColumnComparison`) 会被 agent 读到, 所以每个字段用 `Field(description=...)` 写给 agent 看的说明, class docstring 写整体说明. 系统提示词里 "What you receive" 一节由这些说明自动生成 (`06`), 代码和提示词不会说两套话.
+`MappingContext` 这棵 model 树 (以及 `ColumnComparison` 和 `SqlResult`) 会被 agent 读到, 所以每个字段用 `Field(description=...)` 写给 agent 看的说明, class docstring 写整体说明. 系统提示词里 "What you receive" 一节由这些说明自动生成 (`06`), 代码和提示词不会说两套话. 说明里的数量要么来自常量 (如 "up to five" 对应最多 5 个失败样例), 要么不写死 (样本个数由 `sample_size` 决定, 说明里不写具体数字).

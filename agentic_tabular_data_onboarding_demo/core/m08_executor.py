@@ -4,6 +4,10 @@
 Executor: turn a Raw Table and a resolved Mapping Plan into the three result
 tables (Mapped, Normalized, Typed), a quarantine table, and findings. No LLM is
 involved; the same inputs always give the same outputs.
+
+Entry point: :func:`execute`, which returns an :class:`OnboardingResult`.
+
+Design: ``atdo-base-cn/references/02-implementation-design/08-executor-and-result.md``.
 """
 
 from __future__ import annotations
@@ -65,6 +69,7 @@ class Finding(BaseModel):
     affected_count: int = Field(default=0)  #: Number of affected rows, or cells.
     examples: list[str] = Field(default_factory=list)  #: Up to five distinct raw values.
     action_taken: str = Field(default="")  #: What was done, such as "rows quarantined".
+    rows_quarantined: bool = Field(default=False)  #: True when the affected rows were moved to quarantine.
     message: str = Field(default="")  #: Human-readable explanation.
     # fmt: on
 
@@ -72,71 +77,24 @@ class Finding(BaseModel):
 class OnboardingResult(BaseModel):
     """
     The final output of one onboarding run. The three result tables and the
-    quarantine table exist only when the status is success or partial.
+    quarantine table exist only when the status is success or partial. Reports
+    call quarantined rows "set aside".
     """
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
     # fmt: off
     status: Status = Field()  #: See the output contract.
-    plan: MappingPlan = Field()  #: The validated plan.
+    source_path: str = Field()  #: Path of the source file.
+    plan: MappingPlan = Field()  #: The validated plan, with evidence on its issues.
     mapped_df: pl.DataFrame | None = Field(default=None)  #: Accepted rows, target fields, raw strings.
     normalized_df: pl.DataFrame | None = Field(default=None)  #: Accepted rows, target fields, canonical strings.
     typed_df: pl.DataFrame | None = Field(default=None)  #: Accepted rows, target fields, typed values.
-    quarantine_df: pl.DataFrame | None = Field(default=None)  #: Rejected rows, all raw source columns, and the reason.
+    quarantine_df: pl.DataFrame | None = Field(default=None)  #: Rejected rows: the row number, all raw source columns, and the reason in REASON_COLUMN.
     findings: list[Finding] = Field(default_factory=list)  #: Problems found while executing.
     context: MappingContext | None = Field(default=None)  #: The Mapping Context the agent saw, set by onboard.
     agent_run: AgentRun | None = Field(default=None)  #: Tokens, turns, and tool use of the agent, set by onboard.
     # fmt: on
-
-    def render_report(self) -> str:
-        """
-        A Markdown report for humans: status, mappings, issues, and findings.
-        """
-        lines = [f"# Onboarding report: {self.status}", ""]
-        lines.extend(
-            [
-                "## Mappings",
-                "",
-                "| field | source column | confidence | rationale |",
-                "| --- | --- | --- | --- |",
-            ]
-        )
-        for mapping in self.plan.mappings:
-            source = mapping.source_column or "(none)"
-            lines.append(
-                f"| {mapping.field_name} | {source} | {mapping.confidence:.2f} | {mapping.rationale} |"
-            )
-        lines.append("")
-        if self.plan.issues:
-            lines.extend(["## Issues", ""])
-            for issue in self.plan.issues:
-                field_name = issue.field_name or "(plan)"
-                lines.append(f"- **{field_name}** ({issue.kind}): {issue.message}")
-                if issue.candidates:
-                    lines.append(f"  - columns: {', '.join(issue.candidates)}")
-                if issue.suggestion:
-                    lines.append(f"  - suggestion: {issue.suggestion}")
-            lines.append("")
-        if self.findings:
-            lines.extend(
-                [
-                    "## Findings",
-                    "",
-                    "| severity | kind | field | rows | action | message |",
-                    "| --- | --- | --- | --- | --- | --- |",
-                ]
-            )
-            for finding in self.findings:
-                field_name = finding.field_name or ""
-                lines.append(
-                    f"| {finding.severity} | {finding.kind} | {field_name} | {finding.affected_count} "
-                    f"| {finding.action_taken} | {finding.message} |"
-                )
-            lines.append("")
-        if self.quarantine_df is not None:
-            lines.append(f"Quarantined rows: {self.quarantine_df.height}")
-        return "\n".join(lines)
 
 
 def renamed_column_findings(raw_table: RawTable) -> list[Finding]:
@@ -163,7 +121,7 @@ class _Run:
     """
 
     def __init__(
-        self, raw_table: RawTable, plan: MappingPlan, field_def_enum: type[enum.Enum]
+        self, field_def_enum: type[enum.Enum], raw_table: RawTable, plan: MappingPlan
     ):
         self.raw_table = raw_table
         self.plan = plan
@@ -244,6 +202,7 @@ class _Run:
                 affected_count=len(indexes),
                 examples=examples,
                 action_taken=action,
+                rows_quarantined=policy in (Policy.DROP_ROW, Policy.KEEP_FIRST),
                 message=message,
             )
         )
@@ -314,7 +273,10 @@ class _Run:
     def build(self) -> OnboardingResult:
         if self.failed:
             return OnboardingResult(
-                status="failed", plan=self.plan, findings=self.findings
+                status="failed",
+                source_path=self.raw_table.source_path,
+                plan=self.plan,
+                findings=self.findings,
             )
         kept = [i for i in range(len(self.row_nos)) if self.live(i)]
         kept_row_nos = [self.row_nos[i] for i in kept]
@@ -345,6 +307,7 @@ class _Run:
             status = "partial"
         return OnboardingResult(
             status=status,
+            source_path=self.raw_table.source_path,
             plan=self.plan,
             mapped_df=pl.DataFrame(mapped),
             normalized_df=pl.DataFrame(normalized),
@@ -355,9 +318,9 @@ class _Run:
 
 
 def execute(
+    field_def_enum: type[enum.Enum],
     raw_table: RawTable,
     plan: MappingPlan,
-    field_def_enum: type[enum.Enum],
 ) -> OnboardingResult:
     """
     Execute a resolved plan. Checks run in order (parse failures, empty
@@ -368,7 +331,7 @@ def execute(
     """
     if not plan.is_resolved:
         raise ValueError("only a plan without issues can be executed")
-    run = _Run(raw_table, plan, field_def_enum)
+    run = _Run(field_def_enum, raw_table, plan)
     run.check_parse_errors()
     run.check_nulls()
     run.check_duplicates()
@@ -380,5 +343,8 @@ def needs_review_result(raw_table: RawTable, plan: MappingPlan) -> OnboardingRes
     The result for a plan that still has issues: nothing is executed.
     """
     return OnboardingResult(
-        status="needs_review", plan=plan, findings=renamed_column_findings(raw_table)
+        status="needs_review",
+        source_path=raw_table.source_path,
+        plan=plan,
+        findings=renamed_column_findings(raw_table),
     )

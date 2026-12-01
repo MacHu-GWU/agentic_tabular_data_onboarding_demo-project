@@ -3,18 +3,20 @@
 """
 Target Schema of the distributor monthly sales report: one row per order, used
 by the brand to compute distributor rebates.
+
+Entry point: :class:`OrderFields`, the Field Def Enum.
 """
 
 import enum
 
-from ...core.m01_parsers import StrParser
-from ...core.m01_parsers import IntParser
-from ...core.m01_parsers import FloatParser
-from ...core.m01_parsers import DateParser
-from ...core.m01_parsers import EnumParser
-from ...core.m02_field_spec import Policy
-from ...core.m02_field_spec import FieldSpec
-from ...core.m02_field_spec import check_field_def_enum
+from ...core.api import StrParser
+from ...core.api import IntParser
+from ...core.api import FloatParser
+from ...core.api import DateParser
+from ...core.api import EnumParser
+from ...core.api import Policy
+from ...core.api import FieldSpec
+from ...core.api import check_field_def_enum
 
 
 class OrderFields(enum.Enum):
@@ -46,10 +48,7 @@ class OrderFields(enum.Enum):
     order_date = FieldSpec(
         field_name="order_date",
         display_name="Order Date",
-        description=(
-            "Date the order was placed. Not the ship or delivery date; "
-            "it is never later than the ship date."
-        ),
+        description=("Date the order was placed. Not the ship or delivery date."),
         # US distributors: slash dates are month/day/year, never day/month/year.
         parser=DateParser(
             formats=("%Y-%m-%d", "%Y/%m/%d", "%m/%d/%Y", "%d-%b-%Y", "%Y%m%d")

@@ -2,28 +2,28 @@
 
 """
 Mapping Agent: the only step that calls an LLM. It reads the Mapping Context,
-explores the source file with read-only tools, and returns a Mapping Plan.
+explores the source file with read-only tools, and answers with one decision
+per target field, which code turns into a Mapping Plan.
 
 The model is injected by the caller, so this module names no model or cloud
 provider. The tools are methods of :class:`OnboardingSession`, which owns the
-workspace and the schema; they can be tested without any model.
+Raw Table, its Workspace, and the Field Def Enum; they can be tested without
+any model. The system prompt and the user message are Jinja2 templates in
+``templates/``; :class:`AgentConfig` holds the variables that change them and
+can replace them.
 
-The system prompt and the user message are Jinja2 templates (Markdown files in
-``templates/``). :class:`AgentConfig` holds the variables that change them, and
-both templates can be replaced, as can the tool set be extended, through the
-factory :func:`build_agent`. This module also holds the small template helpers
-the report module reuses.
+Entry point: :func:`run_mapping_agent`, which builds the agent with the factory
+:func:`build_agent`, runs it, and returns a
+:class:`~.m06_mapping_plan.MappingOutcome`.
+
+Design: ``atdo-base-cn/references/02-implementation-design/06-mapping-agent.md``.
 """
 
 from __future__ import annotations
 
 import typing as T
-import re
 import enum
-import inspect
 from pathlib import Path
-
-import jinja2
 
 from pydantic import BaseModel
 from pydantic import Field
@@ -41,14 +41,18 @@ from .m04_workspace import Workspace
 from .m05_candidates import RankingConfig
 from .m05_candidates import MappingContext
 from .m05_candidates import compute_evidence
-from .m05_candidates import compare_columns
+from .m05_candidates import compare_columns as _compare_columns
 from .m06_mapping_plan import ColumnMapping
 from .m06_mapping_plan import MappingIssue
 from .m06_mapping_plan import MappingPlan
-from .m06_mapping_plan import ValidationConfig
 from .m06_mapping_plan import ToolUsage
 from .m06_mapping_plan import AgentRun
 from .m06_mapping_plan import MappingOutcome
+from .m07_plan_validation import ValidationConfig
+from .m09_templating import TEMPLATES_DIR
+from .m09_templating import render_template
+from .m09_templating import docstring_paragraph
+from .m09_templating import describe_model
 
 if T.TYPE_CHECKING:  # pragma: no cover
     from strands.agent.agent_result import AgentResult
@@ -56,85 +60,15 @@ if T.TYPE_CHECKING:  # pragma: no cover
 
 #: Most model turns the agent may take before it must answer.
 DEFAULT_MAX_TURNS = 30
+#: Values :meth:`OnboardingSession.get_column_values` returns when no limit is given.
+DEFAULT_COLUMN_VALUES = 30
 #: Largest number of values :meth:`OnboardingSession.get_column_values` returns.
 MAX_COLUMN_VALUES = 100
 
-#: Folder of the templates shipped with the framework.
-TEMPLATES_DIR = Path(__file__).absolute().parent / "templates"
 #: Default system prompt template.
 DEFAULT_SYSTEM_PROMPT_TEMPLATE = TEMPLATES_DIR / "system_prompt.md.jinja"
 #: Default user message template.
 DEFAULT_USER_PROMPT_TEMPLATE = TEMPLATES_DIR / "user_prompt.md.jinja"
-
-
-def tidy_markdown(text: str) -> str:
-    """
-    Collapse runs of blank lines into one and end with exactly one newline, so
-    templates can stay readable without fighting Jinja2 whitespace control.
-    """
-    return re.sub(r"\n{3,}", "\n\n", text).strip("\n") + "\n"
-
-
-def render_template(
-    template_path: str | Path,
-    filters: dict[str, T.Callable[..., T.Any]] | None = None,
-    **variables: T.Any,
-) -> str:
-    """
-    Render a Jinja2 Markdown template file, then :func:`tidy_markdown` it.
-    Undefined variables raise an error instead of rendering as empty.
-    """
-    template_path = Path(template_path)
-    env = jinja2.Environment(
-        loader=jinja2.FileSystemLoader(str(template_path.parent)),
-        trim_blocks=True,
-        lstrip_blocks=True,
-        keep_trailing_newline=True,
-        undefined=jinja2.StrictUndefined,
-        autoescape=False,
-    )
-    if filters:
-        env.filters.update(filters)
-    text = env.get_template(template_path.name).render(**variables)
-    return tidy_markdown(text)
-
-
-def docstring_paragraph(obj: T.Any) -> str:
-    """
-    The docstring of a class or function as one paragraph.
-    """
-    return " ".join(inspect.cleandoc(obj.__doc__ or "").split())
-
-
-def _nested_model(annotation: T.Any) -> type[BaseModel] | None:
-    """
-    The pydantic model inside a field annotation such as ``X``, ``list[X]``,
-    ``X | None``, or ``dict[str, list[X]]``, if any.
-    """
-    if inspect.isclass(annotation) and issubclass(annotation, BaseModel):
-        return annotation
-    for arg in T.get_args(annotation):
-        nested = _nested_model(arg)
-        if nested is not None:
-            return nested
-    return None
-
-
-def describe_model(model: type[BaseModel], depth: int = 0) -> str:
-    """
-    A nested Markdown list of a model's fields and their descriptions,
-    recursing into nested models. This is how a model an LLM reads explains
-    itself in a prompt: the field descriptions are the single source of truth.
-    """
-    indent = "  " * depth
-    lines = []
-    for name, info in model.model_fields.items():
-        lines.append(f"{indent}- `{name}`: {info.description}")
-        nested = _nested_model(info.annotation)
-        if nested is not None:
-            lines.append(f"{indent}  Each one has:")
-            lines.append(describe_model(nested, depth + 1))
-    return "\n".join(lines)
 
 
 class AgentConfig(BaseModel):
@@ -142,7 +76,8 @@ class AgentConfig(BaseModel):
     Settings of the Mapping Agent that are not about the data: how long it may
     run, business notes for its prompt, and which prompt templates to use.
     Rules shared with plan validation (review threshold, column reuse) live in
-    :class:`ValidationConfig`, so the agent and the validator never disagree.
+    :class:`~.m07_plan_validation.ValidationConfig`, so the agent and the
+    validator never disagree.
     """
 
     # fmt: off
@@ -154,7 +89,9 @@ class AgentConfig(BaseModel):
     # fmt: on
 
 
-#: An issue the agent can raise; "none" means the field is decided.
+#: An issue the agent can raise, or "none" when the field is decided: every
+#: :data:`~.m06_mapping_plan.IssueKind` except invalid_plan, which only plan
+#: validation raises. A test keeps the two lists in step.
 DecisionIssueKind = T.Literal[
     "none", "no_candidate", "ambiguous", "bad_values", "duplicate_identifier", "other"
 ]
@@ -198,7 +135,7 @@ class AgentAnswer(BaseModel):
 
 
 def plan_from_answer(
-    answer: AgentAnswer, field_def_enum: type[enum.Enum]
+    field_def_enum: type[enum.Enum], answer: AgentAnswer
 ) -> MappingPlan:
     """
     Convert the agent's decisions into a Mapping Plan.
@@ -255,6 +192,7 @@ def tool_summary(agent_tool: T.Any) -> dict[str, str]:
 def build_system_prompt(
     field_def_enum: type[enum.Enum],
     tools: list[T.Any],
+    *,
     agent_config: AgentConfig | None = None,
     validation_config: ValidationConfig | None = None,
     ranking_config: RankingConfig | None = None,
@@ -306,26 +244,28 @@ def build_user_prompt(
 
 class OnboardingSession:
     """
-    Holds what the agent's tools need: the Raw Table, its Workspace, the Target
-    Schema, and the ranking settings. Every tool is read-only and returns a
+    Holds what the agent's tools need: the Field Def Enum, the Raw Table, its
+    Workspace, and the ranking settings. Every tool is read-only and returns a
     small dict; invalid arguments come back as ``{"error": ...}``.
     """
 
     def __init__(
         self,
+        field_def_enum: type[enum.Enum],
         raw_table: RawTable,
         workspace: Workspace,
-        field_def_enum: type[enum.Enum],
+        *,
         ranking_config: RankingConfig | None = None,
     ):
         if ranking_config is None:
             ranking_config = RankingConfig()
+        self.field_def_enum = field_def_enum
         self.raw_table = raw_table
         self.workspace = workspace
+        self.ranking_config = ranking_config
         self.specs = {
             spec.field_name: spec for spec in iter_field_specs(field_def_enum)
         }
-        self.ranking_config = ranking_config
 
     def _unknown(
         self, column: str | None, field_name: str | None
@@ -358,7 +298,7 @@ class OnboardingSession:
         column: str,
         field_name: str | None = None,
         only_failed: bool = False,
-        limit: int = 30,
+        limit: int = DEFAULT_COLUMN_VALUES,
     ) -> dict[str, T.Any]:
         """
         Read raw values of one source column with their row numbers. With a
@@ -407,9 +347,7 @@ class OnboardingSession:
         if unknown is not None:
             return unknown
         spec = self.specs[field_name]
-        fuzzy_threshold = self.ranking_config.fuzzy_threshold
-        if spec.fuzzy_threshold is not None:
-            fuzzy_threshold = spec.fuzzy_threshold
+        fuzzy_threshold = self.ranking_config.fuzzy_threshold_for(spec)
         evidence = compute_evidence(spec, self.raw_table, column, fuzzy_threshold)
         return evidence.model_dump()
 
@@ -433,7 +371,7 @@ class OnboardingSession:
             unknown = self._unknown(column, field_name)
             if unknown is not None:
                 return unknown
-        comparison = compare_columns(
+        comparison = _compare_columns(
             self.specs[field_name], self.raw_table, column_a, column_b
         )
         return comparison.model_dump()
@@ -469,8 +407,8 @@ def no_plan_returned(reason: str) -> MappingPlan:
 
 def build_agent(
     session: OnboardingSession,
-    field_def_enum: type[enum.Enum],
     model: Model | str,
+    *,
     agent_config: AgentConfig | None = None,
     validation_config: ValidationConfig | None = None,
     extra_tools: list[T.Any] | None = None,
@@ -487,7 +425,7 @@ def build_agent(
     """
     tools = session.tools() + list(extra_tools or [])
     system_prompt = build_system_prompt(
-        field_def_enum,
+        session.field_def_enum,
         tools,
         agent_config=agent_config,
         validation_config=validation_config,
@@ -502,7 +440,7 @@ def build_agent(
 
 
 def plan_from_result(
-    result: AgentResult, field_def_enum: type[enum.Enum]
+    field_def_enum: type[enum.Enum], result: AgentResult
 ) -> MappingPlan:
     """
     The Mapping Plan built from an agent result, or :func:`no_plan_returned`
@@ -511,7 +449,7 @@ def plan_from_result(
     answer = result.structured_output
     if not isinstance(answer, AgentAnswer):
         return no_plan_returned(f"stop reason {result.stop_reason}")
-    return plan_from_answer(answer, field_def_enum)
+    return plan_from_answer(field_def_enum, answer)
 
 
 def agent_run_from_metrics(
@@ -522,7 +460,7 @@ def agent_run_from_metrics(
 ) -> AgentRun:
     """
     Summarize Strands event loop metrics (``AgentResult.metrics`` or
-    ``Agent.event_loop_metrics``) as an :class:`AgentRun`.
+    ``Agent.event_loop_metrics``) as an :class:`~.m06_mapping_plan.AgentRun`.
     """
     usage = metrics.accumulated_usage or {}
     tools = [
@@ -562,8 +500,8 @@ def model_id_of(model: T.Any) -> str | None:
 def run_mapping_agent(
     session: OnboardingSession,
     context: MappingContext,
-    field_def_enum: type[enum.Enum],
     model: Model | str,
+    *,
     agent_config: AgentConfig | None = None,
     validation_config: ValidationConfig | None = None,
     extra_tools: list[T.Any] | None = None,
@@ -575,7 +513,11 @@ def run_mapping_agent(
     if agent_config is None:
         agent_config = AgentConfig()
     agent = build_agent(
-        session, field_def_enum, model, agent_config, validation_config, extra_tools
+        session,
+        model,
+        agent_config=agent_config,
+        validation_config=validation_config,
+        extra_tools=extra_tools,
     )
     model_id = model_id_of(model)
     try:
@@ -593,4 +535,5 @@ def run_mapping_agent(
         )
         return MappingOutcome(plan=no_plan_returned(reason), agent_run=run)
     run = agent_run_from_metrics(result.metrics, model_id, str(result.stop_reason))
-    return MappingOutcome(plan=plan_from_result(result, field_def_enum), agent_run=run)
+    plan = plan_from_result(session.field_def_enum, result)
+    return MappingOutcome(plan=plan, agent_run=run)

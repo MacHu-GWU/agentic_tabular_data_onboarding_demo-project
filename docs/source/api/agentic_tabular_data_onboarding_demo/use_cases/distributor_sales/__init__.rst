@@ -11,6 +11,7 @@ sub packages and modules
     :maxdepth: 1
 
     api <api>
+    config <config>
     golden <golden>
     schema <schema>
     

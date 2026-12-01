@@ -6,7 +6,8 @@ from agentic_tabular_data_onboarding_demo.use_cases.distributor_sales import api
 def test():
     _ = api
     _ = api.OrderFields
-    _ = api.GoldenCase
+    _ = api.ONBOARDING_CONFIG
+    _ = api.DATA_DIR
     _ = api.GOLDEN_CASES
     _ = api.get_golden_case
 

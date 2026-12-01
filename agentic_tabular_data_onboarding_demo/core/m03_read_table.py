@@ -2,7 +2,12 @@
 
 """
 Read a source file into a Raw Table: every cell a string, exactly as written,
-with no type inference. The first row is always the header.
+with no type inference. The first row is always the header; blank header cells
+are named ``column_<position>`` and repeated names get ``__2``, ``__3``.
+
+Entry point: :func:`read_table`, which returns a :class:`RawTable`.
+
+Design: ``atdo-base-cn/references/02-implementation-design/04-raw-table-and-workspace.md``.
 """
 
 from __future__ import annotations

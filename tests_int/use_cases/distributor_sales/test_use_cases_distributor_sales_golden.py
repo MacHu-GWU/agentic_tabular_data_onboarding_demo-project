@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
 
 """
-Onboard the five mock files with the real Mapping Agent on AWS Bedrock and
-compare each result with its golden answer. Run by hand:
+Onboard every mock file of the distributor sales use case with the real Mapping
+Agent on AWS Bedrock, score each result against its golden answer, and print
+the evaluation metrics. Run by hand:
 
     .venv/bin/pytest tests_int -s
 
@@ -10,24 +11,31 @@ Skipped when the AWS profile has no credentials. The model and profile come from
 ``agentic_tabular_data_onboarding_demo.tests.bedrock``.
 """
 
-from agentic_tabular_data_onboarding_demo.core.m09_onboard import onboard
+from agentic_tabular_data_onboarding_demo.use_cases.distributor_sales.golden import (
+    GOLDEN_CASES,
+)
 
 import pytest
 
 from strands.models.bedrock import BedrockModel
 
-from agentic_tabular_data_onboarding_demo.core.m07_executor import OnboardingResult
+from agentic_tabular_data_onboarding_demo.core.api import GoldenCase
+from agentic_tabular_data_onboarding_demo.core.api import OnboardingResult
+from agentic_tabular_data_onboarding_demo.core.api import CaseScore
+from agentic_tabular_data_onboarding_demo.core.api import onboard
+from agentic_tabular_data_onboarding_demo.core.api import score_case
+from agentic_tabular_data_onboarding_demo.core.api import summarize_scores
 from agentic_tabular_data_onboarding_demo.tests.bedrock import BedrockUnavailable
 from agentic_tabular_data_onboarding_demo.tests.bedrock import make_bedrock_model
-from agentic_tabular_data_onboarding_demo.use_cases.distributor_sales.golden import (
-    GoldenCase,
-)
-from agentic_tabular_data_onboarding_demo.use_cases.distributor_sales.golden import (
-    GOLDEN_CASES,
+from agentic_tabular_data_onboarding_demo.use_cases.distributor_sales.config import (
+    ONBOARDING_CONFIG,
 )
 from agentic_tabular_data_onboarding_demo.use_cases.distributor_sales.schema import (
     OrderFields,
 )
+
+#: Scores of the files run so far, for the summary at the end.
+SCORES: list[CaseScore] = []
 
 
 @pytest.fixture(scope="module")
@@ -36,6 +44,16 @@ def model() -> BedrockModel:
         return make_bedrock_model()
     except BedrockUnavailable as e:
         pytest.skip(str(e))
+
+
+@pytest.fixture(scope="module", autouse=True)
+def print_summary():
+    yield
+    if SCORES:
+        summary = summarize_scores(SCORES)
+        print(f"\n== evaluation over {summary.files} files")
+        for name, value in summary.model_dump().items():
+            print(f"   {name:26} {value:.3f}" if isinstance(value, float) else f"   {name:26} {value}")
 
 
 def summarize(case: GoldenCase, result: OnboardingResult) -> str:
@@ -60,23 +78,18 @@ def summarize(case: GoldenCase, result: OnboardingResult) -> str:
 @pytest.mark.parametrize("case", GOLDEN_CASES, ids=lambda case: case.filename)
 def test_onboard_mock_file(model, case: GoldenCase):
     """
-    The agent never maps a field to the wrong column without raising an issue
-    (silent error), never silently resolves a field that should be an issue,
-    and the final status matches the golden answer.
+    No silent error: the agent never resolves a field wrongly without an issue,
+    nor resolves a field the golden case leaves to a person. And the final
+    status matches the golden answer.
     """
-    result = onboard(case.path, OrderFields, model=model)
+    result = onboard(
+        OrderFields, case.path, model=model, onboarding_config=ONBOARDING_CONFIG
+    )
     print(summarize(case, result))
-    issue_fields = {issue.field_name for issue in result.plan.issues}
-    for field_name, expected_source in case.sources.items():
-        mapping = result.plan.get_mapping(field_name)
-        if mapping is None or field_name in issue_fields:
-            continue
-        assert mapping.source_column == expected_source, f"silent error on {field_name}"
-    for field_name in case.issue_fields:
-        assert field_name in issue_fields, (
-            f"{field_name} was resolved but should be reviewed"
-        )
-    assert result.status == case.expected_status
+    score = score_case(OrderFields, case, result)
+    SCORES.append(score)
+    assert score.silent_errors == [], f"silent errors on {score.silent_errors}"
+    assert score.status_ok
 
 
 if __name__ == "__main__":
@@ -84,6 +97,6 @@ if __name__ == "__main__":
 
     run_cov_test(
         __file__,
-        "agentic_tabular_data_onboarding_demo.core.m09_onboard",
+        "agentic_tabular_data_onboarding_demo.use_cases.distributor_sales.golden",
         preview=False,
     )

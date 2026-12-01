@@ -17,7 +17,6 @@ from agentic_tabular_data_onboarding_demo.core.m05_candidates import compare_col
 import pytest
 
 import enum
-from pathlib import Path
 
 import polars as pl
 from pydantic import ValidationError
@@ -27,7 +26,7 @@ from agentic_tabular_data_onboarding_demo.core.m01_parsers import IntParser
 from agentic_tabular_data_onboarding_demo.core.m01_parsers import DateParser
 from agentic_tabular_data_onboarding_demo.core.m02_field_spec import FieldSpec
 from agentic_tabular_data_onboarding_demo.core.m03_read_table import RawTable
-from agentic_tabular_data_onboarding_demo.core.m03_read_table import read_table
+from agentic_tabular_data_onboarding_demo.tests.fixtures import write_table
 
 ORDER_ID = FieldSpec(
     field_name="order_id",
@@ -65,15 +64,9 @@ class Fields(enum.Enum):
     order_date = ORDER_DATE
 
 
-def make_table(tmp_path: Path, text: str) -> RawTable:
-    path = tmp_path / "a.tsv"
-    path.write_text(text, encoding="utf-8")
-    return read_table(path)
-
-
 @pytest.fixture
 def table(tmp_path) -> RawTable:
-    return make_table(
+    return write_table(
         tmp_path,
         "Order No.\tQty\tTotal Units\tOrdr Dt\tNotes\tEmpty\n"
         "A1\t3\t3\t2026-10-01\tx\t\n"
@@ -88,6 +81,16 @@ def test_ranking_config_bounds():
         RankingConfig(min_parse_rate=1.5)
     with pytest.raises(ValidationError):
         RankingConfig(max_candidates=0)
+
+
+def test_ranking_config_resolves_field_overrides():
+    config = RankingConfig(min_parse_rate=0.8, fuzzy_threshold=0.75)
+    assert config.min_parse_rate_for(QUANTITY) == 0.8
+    assert config.fuzzy_threshold_for(QUANTITY) == 0.75
+    # An override of 0.0 is a real value, not "unset".
+    zero = QUANTITY.model_copy(update={"min_parse_rate": 0.0, "fuzzy_threshold": 0.0})
+    assert config.min_parse_rate_for(zero) == 0.0
+    assert config.fuzzy_threshold_for(zero) == 0.0
 
 
 @pytest.mark.parametrize(
@@ -153,12 +156,12 @@ class TestComputeEvidence:
 
     def test_failed_examples_are_distinct_and_capped(self, tmp_path):
         rows = "".join(f"x{i % 7}\n" for i in range(20))
-        table = make_table(tmp_path, "Qty\n" + rows)
+        table = write_table(tmp_path, "Qty\n" + rows)
         evidence = compute_evidence(QUANTITY, table, "Qty", fuzzy_threshold=0.75)
         assert evidence.failed_examples == ["x0", "x1", "x2", "x3", "x4"]
 
     def test_empty_table(self, tmp_path):
-        table = make_table(tmp_path, "Qty\n")
+        table = write_table(tmp_path, "Qty\n")
         evidence = compute_evidence(QUANTITY, table, "Qty", fuzzy_threshold=0.75)
         assert evidence.parse_rate == 0.0
         assert evidence.null_rate == 0.0
@@ -185,7 +188,7 @@ class TestRankCandidates:
         assert [(e.column, e.name_tier) for e in evidence] == [("Ordr Dt", 4)]
 
     def test_distinct_rate_breaks_ties(self, tmp_path):
-        table = make_table(tmp_path, "Name\tRef\nx\tR1\nx\tR2\ny\tR3\n")
+        table = write_table(tmp_path, "Name\tRef\nx\tR1\nx\tR2\ny\tR3\n")
         columns = [e.column for e in rank_candidates(ORDER_ID, table, RankingConfig())]
         assert columns == ["Ref", "Name"]
 
@@ -209,7 +212,7 @@ class TestProfileColumn:
 
     def test_sampling(self, tmp_path):
         values = [str(i) if i % 4 else "" for i in range(1, 41)]
-        table = make_table(tmp_path, "V\n" + "\n".join(values) + "\n")
+        table = write_table(tmp_path, "V\n" + "\n".join(values) + "\n")
         config = RankingConfig(sample_size=10)
         profile = profile_column(table, "V", config)
         assert len(profile.samples) == 10
@@ -222,14 +225,14 @@ class TestProfileColumn:
 
     def test_sampling_with_few_non_null(self, tmp_path):
         values = ["a", "b"] + [""] * 10
-        table = make_table(tmp_path, "V\n" + "\n".join(values) + "\n")
+        table = write_table(tmp_path, "V\n" + "\n".join(values) + "\n")
         profile = profile_column(table, "V", RankingConfig(sample_size=5))
         assert sorted(v for v in profile.samples if v) == ["a", "b"]
         assert len(profile.samples) == 5
 
 
 def test_build_mapping_context(table):
-    context = build_mapping_context(table, Fields)
+    context = build_mapping_context(Fields, table)
     assert isinstance(context, MappingContext)
     assert context.n_rows == 4
     assert [f.field_name for f in context.fields] == [
@@ -244,7 +247,7 @@ def test_build_mapping_context(table):
 
 class TestCompareColumns:
     def test_dates(self, tmp_path):
-        table = make_table(
+        table = write_table(
             tmp_path,
             "A\tB\n2026-10-01\t2026-10-02\n2026-10-03\t2026-10-03\n2026-10-05\t2026-10-04\nbad\t2026-10-01\n",
         )
@@ -264,7 +267,7 @@ class TestCompareColumns:
         )
 
     def test_numbers(self, tmp_path):
-        table = make_table(tmp_path, "A\tB\n1\t2\n")
+        table = write_table(tmp_path, "A\tB\n1\t2\n")
         comparison = compare_columns(QUANTITY, table, "A", "B")
         assert (
             comparison.summary()
@@ -272,14 +275,14 @@ class TestCompareColumns:
         )
 
     def test_unordered(self, tmp_path):
-        table = make_table(tmp_path, "A\tB\nx\tx\ny\tz\n")
+        table = write_table(tmp_path, "A\tB\nx\tx\ny\tz\n")
         comparison = compare_columns(ORDER_ID, table, "A", "B")
         assert comparison.ordered is False
         assert comparison.counts == {"a_equal_b": 1, "a_differs_from_b": 1}
         assert comparison.summary() == "`A` equals `B` in 1 rows and differs in 1."
 
     def test_examples_capped(self, tmp_path):
-        table = make_table(tmp_path, "A\tB\n" + "1\t2\n" * 10)
+        table = write_table(tmp_path, "A\tB\n" + "1\t2\n" * 10)
         assert (
             len(compare_columns(QUANTITY, table, "A", "B").examples["a_less_than_b"])
             == 3

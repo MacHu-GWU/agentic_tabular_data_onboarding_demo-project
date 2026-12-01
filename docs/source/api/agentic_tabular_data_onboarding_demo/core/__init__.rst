@@ -17,8 +17,11 @@ sub packages and modules
     m04_workspace <m04_workspace>
     m05_candidates <m05_candidates>
     m06_mapping_plan <m06_mapping_plan>
-    m07_executor <m07_executor>
-    m08_agent <m08_agent>
-    m09_onboard <m09_onboard>
-    m10_report <m10_report>
+    m07_plan_validation <m07_plan_validation>
+    m08_executor <m08_executor>
+    m09_templating <m09_templating>
+    m10_agent <m10_agent>
+    m11_onboard <m11_onboard>
+    m12_report <m12_report>
+    m13_evaluation <m13_evaluation>
     

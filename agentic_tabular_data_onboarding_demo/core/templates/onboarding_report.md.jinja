@@ -1,8 +1,10 @@
 {#-
 Onboarding report. The opening depends on the status: needs_review starts with
 the decisions a person must make, partial with what was set aside, failed with
-why it failed. Every report then shows the mappings, what code saw before the
-agent ran, the result tables, the agent run, and the raw Mapping Context.
+why it failed. Every report then lists the findings that set nothing aside,
+then shows the mappings, what code saw before the agent ran, the result tables,
+the agent run, and the raw Mapping Context. "Set aside" is the user-facing word
+for quarantine.
 
 Variables: source_name, source_path, model_id, result (OnboardingResult),
 context (MappingContext or None), mapped and normalized (TableSample or None),
@@ -33,6 +35,14 @@ All {{ view.total_rows }} rows.
 {{ table(view.header, rows, data=true) }}
 {%- endmacro -%}
 
+{%- macro findings_table(findings, last="action") -%}
+{% set rows = [] %}
+{% for f in findings %}
+{% set _ = rows.append([f.field_name or f.source_column or "", f.kind | replace("_", " "), f.affected_count, f.row_nos | join(", "), f.examples | join(", "), f.action_taken if last == "action" else f.message]) %}
+{% endfor %}
+{{ table(["field", "problem", "rows", "row numbers", "examples", last if last == "action" else "explanation"], rows) }}
+{%- endmacro -%}
+
 {%- macro evidence_table(columns) -%}
 {% set rows = [] %}
 {% for c in columns %}
@@ -47,9 +57,12 @@ All {{ view.total_rows }} rows.
     "bad_values": "the values do not fit",
     "duplicate_identifier": "values repeat",
     "invalid_plan": "the plan is inconsistent",
-    "other": "the agent could not finish",
+    "other": "something else needs a decision",
 } -%}
-{%- set n_fields = context.fields | length if context is not none else result.plan.mappings | length -%}
+{%- set plan_fields = (result.plan.mappings | map(attribute="field_name") | list) + (result.plan.issues | selectattr("field_name") | map(attribute="field_name") | list) -%}
+{%- set n_fields = context.fields | length if context is not none else plan_fields | unique | list | length -%}
+{%- set set_aside = result.findings | selectattr("rows_quarantined") | list -%}
+{%- set noted = result.findings | rejectattr("rows_quarantined") | rejectattr("severity", "equalto", "error") | list -%}
 {%- set n_mapped = result.plan.mappings | selectattr("source_column") | list | length -%}
 {%- set n_issues = result.plan.issues | length -%}
 
@@ -57,8 +70,10 @@ All {{ view.total_rows }} rows.
 
 {% if result.status == "needs_review" %}
 {{ n_issues }} {{ "question needs" if n_issues == 1 else "questions need" }} your decision before this file can be loaded. Nothing was loaded yet.
-{% elif result.status == "partial" %}
+{% elif result.status == "partial" and result.quarantine_df.height %}
 {{ result.typed_df.height }} of {{ result.typed_df.height + result.quarantine_df.height }} rows were loaded; {{ result.quarantine_df.height }} were set aside. {{ n_mapped }} of {{ n_fields }} fields have a column.
+{% elif result.status == "partial" %}
+All {{ result.typed_df.height }} rows were loaded, with warnings. {{ n_mapped }} of {{ n_fields }} fields have a column.
 {% elif result.status == "success" %}
 All {{ result.typed_df.height }} rows were loaded. {{ n_mapped }} of {{ n_fields }} fields have a column.
 {% else %}
@@ -118,26 +133,11 @@ The run failed; nothing was loaded.
 {% endif %}
 
 {% endfor %}
-{% elif result.status == "partial" %}
+{% elif result.status == "partial" and set_aside %}
 ## What was set aside
 
-{% set rows = [] %}
-{% for f in result.findings if f.severity != "info" %}
-{% set _ = rows.append([f.field_name or "", f.kind | replace("_", " "), f.affected_count, f.row_nos | join(", "), f.examples | join(", "), f.action_taken]) %}
-{% endfor %}
-{{ table(["field", "problem", "rows", "row numbers", "examples", "action"], rows) }}
+{{ findings_table(set_aside) }}
 
-{% set infos = result.findings | selectattr("severity", "equalto", "info") | list %}
-{% if infos %}
-Also noted, without setting rows aside:
-
-{% set rows = [] %}
-{% for f in infos %}
-{% set _ = rows.append([f.field_name or "", f.kind | replace("_", " "), f.affected_count, f.row_nos | join(", "), f.examples | join(", "), f.action_taken]) %}
-{% endfor %}
-{{ table(["field", "problem", "rows", "row numbers", "examples", "action"], rows) }}
-
-{% endif %}
 {% if quarantine is not none %}
 ### The rows set aside, as in the file
 
@@ -147,11 +147,19 @@ Also noted, without setting rows aside:
 {% elif result.status == "failed" %}
 ## Why it failed
 
-{% set rows = [] %}
-{% for f in result.findings if f.severity == "error" %}
-{% set _ = rows.append([f.field_name or "", f.kind | replace("_", " "), f.affected_count, f.row_nos | join(", "), f.examples | join(", "), f.message]) %}
-{% endfor %}
-{{ table(["field", "problem", "rows", "row numbers", "examples", "explanation"], rows) }}
+{{ findings_table(result.findings | selectattr("severity", "equalto", "error") | list, last="explanation") }}
+
+{% endif %}
+{% if noted %}
+## Also noted
+
+{% if result.status in ("success", "partial") %}
+Kept in the loaded data; nothing was set aside for these.
+{% else %}
+Noticed in the file; nothing was loaded.
+{% endif %}
+
+{{ findings_table(noted) }}
 
 {% endif %}
 ## How the columns were mapped
@@ -185,7 +193,7 @@ ranked below the top candidates.
 {% for field in context.fields %}
 {% set cells = {} %}
 {% for c in field.candidates %}
-{% set evidence = "t" ~ c.name_tier ~ " · " ~ (c.parse_rate | num) %}
+{% set evidence = "t" ~ c.name_tier ~ " · " ~ (c.parse_rate | pct) %}
 {% set _ = cells.update({c.column: ("**" ~ evidence ~ "**") if loop.first else evidence}) %}
 {% endfor %}
 {% set row = [field.field_name] %}

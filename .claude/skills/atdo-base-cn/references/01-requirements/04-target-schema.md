@@ -1,12 +1,12 @@
 # Target Schema 必须能表达什么
 
-一个业务的 Target Schema 是一组 Field Spec. 每个 Field Spec 必须能表达下面六类信息.
+一个业务的 Target Schema 是一组 Field Spec. 每个 Field Spec 必须能表达下面五类信息, 外加阈值覆盖. 具体的属性名见 `../02-implementation-design/03-field-spec.md`.
 
 ## 1. 身份
 
-- `field_name`: snake_case 的标准字段名, 也是结果表的列名.
-- `display_name`: 给人看的名字.
-- `description`: 业务含义, 会渲染给 agent.
+- 标准字段名: snake_case, 也是结果表的列名.
+- 给人看的名字.
+- 业务含义: 这个字段是什么, 容易和什么混淆, 如何区分. 会渲染给 agent.
 
 ## 2. 值规则
 
@@ -18,28 +18,28 @@
 
 ## 3. 存在性与唯一性
 
-- `required`: 必须在源表中找到对应列. 找不到则整次处理无法完成.
-- `is_nullable`: 找到对应列后, 单元格能否为空. 与 `required` 相互独立, 一个字段可以 required 但 nullable.
-- `is_distinct`: 非空值必须唯一.
-- `is_identifier`: 主键. 每个 schema 有且只有一个, 它必须同时是 required, 非 nullable, distinct.
+- 必须有对应列: 必须在源表中找到对应列, 找不到则整次处理无法完成.
+- 可以为空: 找到对应列后, 单元格能否为空. 与上一条相互独立, 一个字段可以必须有列但允许空值.
+- 唯一: 非空值必须唯一.
+- 主键: 每个 schema 有且只有一个, 它必须同时满足必须有列, 不可为空, 唯一.
 
 ## 4. 名字线索
 
-- `candidate_columns`: 归一化 (忽略大小写, 空白, 分隔符) 后应与源列名完全相等的名字.
-- `keywords`: 源列名中出现即疑似的词.
+- 候选列名: 归一化 (忽略大小写, 空白, 分隔符) 后应与源列名完全相等的名字.
+- 关键词: 源列名中出现即疑似的词.
 - 名字线索只是先验, 不是硬匹配.
 
 ## 5. 失败策略
 
-三类失败各自声明策略: 解析失败, 非空字段遇到空值, distinct 字段遇到重复值.
+三类失败各自声明策略: 解析失败, 不可为空的字段遇到空值, 唯一字段遇到重复值.
 
-| Policy | 含义 | 限制 |
+| 策略 | 含义 | 限制 |
 | --- | --- | --- |
-| ERROR | 整次处理失败 | |
-| DROP_ROW | 整行移入 quarantine | |
-| SET_NULL | 该单元格置空, 行保留 | 只对 nullable 字段合法 |
-| KEEP_FIRST | 保留第一次出现的行, 其余进 quarantine | 只用于重复值 |
-| WARN | 行保留, 只记 Finding. 解析失败时原值只保留在 Mapped Table 中 | 用于解析失败时只对 nullable 字段合法 |
+| 报错 (error) | 整次处理失败 | |
+| 隔离整行 (drop row) | 整行移入 quarantine | |
+| 置空 (set null) | 该单元格置空, 行保留 | 只对可为空的字段合法 |
+| 保留第一条 (keep first) | 保留第一次出现的行, 其余进 quarantine | 只用于重复值 |
+| 只警告 (warn) | 行保留, 只记 Finding. 解析失败时原值只保留在 Mapped Table 中 | 用于解析失败时只对可为空的字段合法 |
 
 ## 阈值覆盖
 

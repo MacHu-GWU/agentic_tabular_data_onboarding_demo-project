@@ -10,6 +10,12 @@ can be serialized and shown to the agent.
 
 Every parser also defines one canonical string format for its type, used by the
 Normalized Table, and converts losslessly between that format and the typed value.
+
+Entry point: :class:`BaseParser` (the shared contract: :meth:`BaseParser.parse`
+never raises and returns a :class:`ParseResult`), and :data:`AnyParser`, the
+union a :class:`~.m02_field_spec.FieldSpec` holds.
+
+Design: ``atdo-base-cn/references/02-implementation-design/02-value-parser.md``.
 """
 
 from __future__ import annotations
@@ -49,7 +55,7 @@ def _ascii_tokens(text: str) -> list[str]:
     return _ASCII_TOKEN_PATTERN.findall(text.lower())
 
 
-def _contains_token_run(tokens: list[str], run: list[str]) -> bool:
+def contains_token_run(tokens: list[str], run: list[str]) -> bool:
     """
     Whether ``run`` appears in ``tokens`` as a contiguous subsequence.
     """
@@ -503,7 +509,7 @@ class EnumParser(BaseParser):
         for keyword, standard in self.keyword_map.items():
             keyword_normalized = _normalize_text(keyword)
             if keyword_normalized.isascii():
-                hit = _contains_token_run(tokens, _ascii_tokens(keyword_normalized))
+                hit = contains_token_run(tokens, _ascii_tokens(keyword_normalized))
             else:
                 hit = keyword_normalized in normalized
             if hit:

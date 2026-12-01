@@ -4,6 +4,14 @@
 Candidate ranking: a fully deterministic step that, for every target field,
 finds and ranks the source columns that could hold it, profiles every source
 column, and packs both into a :class:`MappingContext` for the agent.
+
+Also holds :func:`compare_columns`, the row-by-row comparison of two columns
+that both the agent's tools and the issue evidence use.
+
+Entry point: :func:`build_mapping_context`. :func:`compute_evidence` measures
+one column against one field; the other functions build on it.
+
+Design: ``atdo-base-cn/references/02-implementation-design/05-candidate-ranking.md``.
 """
 
 from __future__ import annotations
@@ -17,6 +25,7 @@ from pydantic import BaseModel
 from pydantic import Field
 
 from .m01_parsers import DEFAULT_NULL_TOKENS
+from .m01_parsers import contains_token_run
 from .m02_field_spec import FieldSpec
 from .m02_field_spec import tokenize_name
 from .m02_field_spec import compact_name
@@ -49,6 +58,22 @@ class RankingConfig(BaseModel):
     sample_size: int = Field(default=20, ge=1)  #: Sample values kept per column.
     random_seed: int = Field(default=42)  #: Seed of the sampling, for reproducible samples.
     # fmt: on
+
+    def min_parse_rate_for(self, spec: FieldSpec) -> float:
+        """
+        The minimum parse rate of one field: its own override, else the global one.
+        """
+        if spec.min_parse_rate is not None:
+            return spec.min_parse_rate
+        return self.min_parse_rate
+
+    def fuzzy_threshold_for(self, spec: FieldSpec) -> float:
+        """
+        The tier 3 similarity threshold of one field: its own override, else the global one.
+        """
+        if spec.fuzzy_threshold is not None:
+            return spec.fuzzy_threshold
+        return self.fuzzy_threshold
 
 
 class CandidateEvidence(BaseModel):
@@ -88,7 +113,7 @@ class ColumnProfile(BaseModel):
     null_count: int = Field(description="Cells that are empty or a common null marker such as N/A or -.")
     distinct_count: int = Field(description="Distinct non-empty values.")
     top_values: list[tuple[str, int]] = Field(default_factory=list, description="Up to five most frequent non-empty values, each with its count.")
-    samples: list[str | None] = Field(default_factory=list, description="Up to twenty raw values from sampled rows, in row order; null is a missing cell and an empty string an empty one.")
+    samples: list[str | None] = Field(default_factory=list, description="Raw values of sampled rows, in row order: every row of a short file, otherwise mostly non-empty rows plus a few empty ones. Null is a missing cell and an empty string an empty one.")
     # fmt: on
 
 
@@ -210,16 +235,6 @@ def compare_columns(
     )
 
 
-def _contains_token_run(tokens: list[str], run: list[str]) -> bool:
-    if not run:
-        return False
-    size = len(run)
-    for start in range(len(tokens) - size + 1):
-        if tokens[start : start + size] == run:
-            return True
-    return False
-
-
 def match_name(
     spec: FieldSpec, column: str, fuzzy_threshold: float
 ) -> tuple[int, float]:
@@ -232,7 +247,7 @@ def match_name(
         return 1, 1.0
     column_tokens = tokenize_name(column)
     for keyword in spec.keywords:
-        if _contains_token_run(column_tokens, tokenize_name(keyword)):
+        if contains_token_run(column_tokens, tokenize_name(keyword)):
             return 2, 1.0
     best = 0.0
     for name_compact in tier1_compacts:
@@ -303,7 +318,7 @@ def _sort_key(evidence: CandidateEvidence) -> tuple[int, float, float, float]:
 def rank_candidates(
     spec: FieldSpec,
     raw_table: RawTable,
-    config: RankingConfig,
+    ranking_config: RankingConfig,
 ) -> list[CandidateEvidence]:
     """
     The candidate columns of one field, best first.
@@ -312,12 +327,8 @@ def rank_candidates(
     field's ``min_parse_rate``. The rest are sorted by name tier, name score,
     parse rate, and, for distinct fields, distinct rate; ties keep source order.
     """
-    min_parse_rate = config.min_parse_rate
-    if spec.min_parse_rate is not None:
-        min_parse_rate = spec.min_parse_rate
-    fuzzy_threshold = config.fuzzy_threshold
-    if spec.fuzzy_threshold is not None:
-        fuzzy_threshold = spec.fuzzy_threshold
+    min_parse_rate = ranking_config.min_parse_rate_for(spec)
+    fuzzy_threshold = ranking_config.fuzzy_threshold_for(spec)
     candidates: list[CandidateEvidence] = []
     for column in raw_table.columns:
         evidence = compute_evidence(spec, raw_table, column, fuzzy_threshold)
@@ -325,7 +336,7 @@ def rank_candidates(
             continue
         candidates.append(evidence)
     candidates.sort(key=_sort_key)
-    return candidates[: config.max_candidates]
+    return candidates[: ranking_config.max_candidates]
 
 
 def _is_default_null(raw: str | None) -> bool:
@@ -337,26 +348,28 @@ def _is_default_null(raw: str | None) -> bool:
 def profile_column(
     raw_table: RawTable,
     column: str,
-    config: RankingConfig,
+    ranking_config: RankingConfig,
 ) -> ColumnProfile:
     """
     Profile one source column with the default null tokens.
 
-    Samples: every row when the table has at most ``sample_size`` rows;
-    otherwise mostly non-null rows plus up to two null ones, drawn with a seed
-    derived from ``random_seed`` and the column name, returned in row order.
+    Samples: every row when the table has at most ``sample_size`` rows.
+    Otherwise ``sample_size`` rows, drawn with a seed derived from
+    ``random_seed`` and the column name and returned in row order: up to
+    :data:`MAX_NULL_SAMPLES` null rows, the rest non-null, and more null rows
+    when the column has too few non-null ones.
     """
     values = raw_table.df[column].to_list()
     null_indexes = [i for i, raw in enumerate(values) if _is_default_null(raw)]
     non_null_indexes = [i for i, raw in enumerate(values) if not _is_default_null(raw)]
     counter = Counter(values[i].strip() for i in non_null_indexes)
-    if len(values) <= config.sample_size:
+    if len(values) <= ranking_config.sample_size:
         chosen = list(range(len(values)))
     else:
-        rng = random.Random(f"{config.random_seed}:{column}")
+        rng = random.Random(f"{ranking_config.random_seed}:{column}")
         n_null = min(MAX_NULL_SAMPLES, len(null_indexes))
-        n_non_null = min(config.sample_size - n_null, len(non_null_indexes))
-        n_null = config.sample_size - n_non_null
+        n_non_null = min(ranking_config.sample_size - n_null, len(non_null_indexes))
+        n_null = ranking_config.sample_size - n_non_null
         chosen = rng.sample(non_null_indexes, n_non_null) + rng.sample(
             null_indexes, n_null
         )
@@ -371,23 +384,25 @@ def profile_column(
 
 
 def build_mapping_context(
-    raw_table: RawTable,
     field_def_enum: type[enum.Enum],
-    config: RankingConfig | None = None,
+    raw_table: RawTable,
+    *,
+    ranking_config: RankingConfig | None = None,
 ) -> MappingContext:
     """
     Rank the candidates of every field and profile every source column.
     """
-    if config is None:
-        config = RankingConfig()
+    if ranking_config is None:
+        ranking_config = RankingConfig()
     fields = [
         FieldContext(
             field_name=spec.field_name,
-            candidates=rank_candidates(spec, raw_table, config),
+            candidates=rank_candidates(spec, raw_table, ranking_config),
         )
         for spec in iter_field_specs(field_def_enum)
     ]
     columns = [
-        profile_column(raw_table, column, config) for column in raw_table.columns
+        profile_column(raw_table, column, ranking_config)
+        for column in raw_table.columns
     ]
     return MappingContext(n_rows=raw_table.n_rows, fields=fields, columns=columns)

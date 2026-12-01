@@ -21,13 +21,16 @@ from rich.console import Console
 from rich.markdown import Markdown
 from rich.panel import Panel
 
-from agentic_tabular_data_onboarding_demo.core.m09_onboard import onboard
-from agentic_tabular_data_onboarding_demo.core.m10_report import make_report_paths
-from agentic_tabular_data_onboarding_demo.core.m10_report import write_report
+from agentic_tabular_data_onboarding_demo.core.api import onboard
+from agentic_tabular_data_onboarding_demo.core.api import make_report_paths
+from agentic_tabular_data_onboarding_demo.core.api import write_report
 from agentic_tabular_data_onboarding_demo.paths import path_enum
 from agentic_tabular_data_onboarding_demo.tests.bedrock import make_bedrock_model
-from agentic_tabular_data_onboarding_demo.use_cases.distributor_sales.schema import (
+from agentic_tabular_data_onboarding_demo.use_cases.distributor_sales.api import (
     OrderFields,
+)
+from agentic_tabular_data_onboarding_demo.use_cases.distributor_sales.api import (
+    ONBOARDING_CONFIG,
 )
 
 STATUS_STYLES = {"success": "green", "partial": "yellow"}
@@ -64,8 +67,10 @@ def main(
     model = make_bedrock_model(profile=profile, region=region, model_id=model_id)
     resolved_model_id = model.config["model_id"]
     with console.status(f"Onboarding {source.name} with {resolved_model_id} ..."):
-        result = onboard(source, OrderFields, model=model)
-    written = write_report(result, source, paths, model_id=resolved_model_id)
+        result = onboard(
+            OrderFields, source, model=model, onboarding_config=ONBOARDING_CONFIG
+        )
+    written = write_report(result, paths)
     console.print(Markdown(paths.report.read_text(encoding="utf-8")))
     style = STATUS_STYLES.get(result.status, "red")
     console.print(

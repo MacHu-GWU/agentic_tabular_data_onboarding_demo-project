@@ -1,12 +1,17 @@
 # -*- coding: utf-8 -*-
 
 """
-Onboarding report: render an :class:`OnboardingResult` as a Markdown report
-from a Jinja2 template, and write it, with the Normalized Table as a TSV file,
-to parameterized paths.
+Onboarding report: render an :class:`~.m08_executor.OnboardingResult` as a
+Markdown report from a Jinja2 template, and write it, with the Normalized Table
+as a TSV file, to parameterized paths.
 
 Nothing in the onboarding flow depends on this module; call it when a human
 should read the result.
+
+Entry point: :func:`write_report` (or :func:`render_report` for the text
+only), with paths from :func:`make_report_paths`.
+
+Design: ``atdo-base-cn/references/02-implementation-design/10-report.md``.
 """
 
 from __future__ import annotations
@@ -19,9 +24,9 @@ import polars as pl
 from pydantic import BaseModel
 from pydantic import Field
 
-from .m07_executor import OnboardingResult
-from .m08_agent import TEMPLATES_DIR
-from .m08_agent import render_template
+from .m08_executor import OnboardingResult
+from .m09_templating import TEMPLATES_DIR
+from .m09_templating import render_template
 
 #: The report template shipped with the framework.
 DEFAULT_TEMPLATE_PATH = TEMPLATES_DIR / "onboarding_report.md.jinja"
@@ -156,8 +161,7 @@ def _two_decimals(value: float) -> str:
 
 def render_report(
     result: OnboardingResult,
-    source_path: str | Path,
-    model_id: str | None = None,
+    *,
     template_path: str | Path | None = None,
     rows_per_segment: int = DEFAULT_ROWS_PER_SEGMENT,
     profile_samples: int = DEFAULT_PROFILE_SAMPLES,
@@ -165,11 +169,13 @@ def render_report(
     """
     Render the Markdown report of one run.
 
-    :param model_id: shown in the report header when given.
     :param template_path: a Jinja2 template; defaults to :data:`DEFAULT_TEMPLATE_PATH`.
-        It receives ``source_name``, ``source_path``, ``model_id``, ``result``,
-        ``context``, ``mapped``, ``normalized``, ``quarantine``, and
-        ``profile_samples``, and the filters ``cell``, ``text``, ``num``, and ``pct``.
+        It receives ``source_name``, ``source_path``, ``model_id`` (None
+        without an agent run), ``result``, ``context``, ``mapped``,
+        ``normalized``, ``quarantine``, and ``profile_samples``, and the
+        filters ``cell``, ``text``, ``num``, and ``pct``.
+    :param rows_per_segment: rows per segment of a sampled result table.
+    :param profile_samples: raw sample values shown per source column.
     """
     if template_path is None:
         template_path = DEFAULT_TEMPLATE_PATH
@@ -182,7 +188,10 @@ def render_report(
     quarantine = None
     if result.quarantine_df is not None and result.quarantine_df.height:
         quarantine = sample_table(result.quarantine_df, rows_per_segment)
-    source_path = Path(source_path)
+    source_path = Path(result.source_path)
+    model_id = None
+    if result.agent_run is not None:
+        model_id = result.agent_run.model_id
     filters = {
         "cell": markdown_cell,
         "text": markdown_text,
@@ -206,19 +215,23 @@ def render_report(
 
 def write_report(
     result: OnboardingResult,
-    source_path: str | Path,
     paths: ReportPaths,
-    model_id: str | None = None,
+    *,
     template_path: str | Path | None = None,
+    rows_per_segment: int = DEFAULT_ROWS_PER_SEGMENT,
+    profile_samples: int = DEFAULT_PROFILE_SAMPLES,
 ) -> list[Path]:
     """
     Write the report, and the Normalized Table as TSV when the run produced it
-    (empty cells for nulls).
+    (empty cells for nulls). Parameters as in :func:`render_report`.
 
     :returns: the paths written, the report first.
     """
     report = render_report(
-        result, source_path, model_id=model_id, template_path=template_path
+        result,
+        template_path=template_path,
+        rows_per_segment=rows_per_segment,
+        profile_samples=profile_samples,
     )
     paths.report.parent.mkdir(parents=True, exist_ok=True)
     paths.report.write_text(report, encoding="utf-8")

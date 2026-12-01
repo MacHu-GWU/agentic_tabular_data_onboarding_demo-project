@@ -50,7 +50,12 @@ Welcome to ``agentic_tabular_data_onboarding_demo`` Documentation
 .. image:: https://agentic-tabular-data-onboarding-demo.readthedocs.io/en/latest/_static/agentic_tabular_data_onboarding_demo-logo.png
     :target: https://agentic-tabular-data-onboarding-demo.readthedocs.io/en/latest/
 
-Documentation for ``agentic_tabular_data_onboarding_demo``.
+``agentic_tabular_data_onboarding_demo`` turns user-uploaded tables (CSV, TSV, Excel) that are mostly right but messy into a clean Polars DataFrame that fits a predefined target schema. Column names may be renamed, reordered, or abbreviated; values may mix date formats, currency symbols, and many spellings of the same status.
+
+The core rule: **the LLM judges, deterministic code executes.** Code ranks the candidate source columns for every target field; a `Strands <https://strandsagents.com/>`_ agent explores the file with read-only tools and decides which column holds each field, or raises an issue when it cannot tell; code validates that plan, then parses, checks, and quarantines the data. When the agent is unsure, nothing is loaded: you get a Markdown report with evidence computed from the data, so a person can decide without opening the file.
+
+- ``core``: the reusable framework. Declare a target schema as an enum of ``FieldSpec``, then call ``onboard``.
+- ``use_cases/distributor_sales``: an example use case, with mock files and golden answers to evaluate the agent against.
 
 
 .. _install:

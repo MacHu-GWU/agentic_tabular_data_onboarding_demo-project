@@ -10,13 +10,13 @@
 
 ## 评测
 
-没有评测集就无法判断提示词或模型的改动是否变好. 每条评测样本是 (源文件, 人工确认的 Mapping Plan, 期望的 status 和 Finding 类型).
+没有评测集就无法判断提示词或模型的改动是否变好. 每条评测样本是一个 Golden Case: 源文件, 人工确认的正确结果 (每个字段的源列, 或应当交给人的 issue), 期望的 status 和 Finding 数量. 每个业务场景都带自己的一套 Golden Case; 指标的计算与业务无关, 由框架提供.
 
 | 指标 | 定义 |
 | --- | --- |
-| Mapping accuracy | Plan 中字段到源列的对应与标答一致的比例, required 字段单独统计 |
-| Silent error rate | 映射错误且没有提出 issue 的比例. 最重要的指标 |
-| Review rate | 提出 issue 的比例. 太高说明过于保守 |
+| Mapping accuracy | 字段的处理与标答一致的比例: 映射到标答的列 (其上另有 issue 也算), 或标答要求交给人时确实有 issue. required 字段单独统计 |
+| Silent error rate | 没有 issue 却处理错的字段比例: 映射到错的列, 或标答要求交给人却被直接映射. 最重要的指标 |
+| Review rate | 带 issue 的字段比例. 太高说明过于保守 |
 | Status accuracy | 最终 status 与期望一致的比例 |
 | Cost | 每个文件的 token 用量和耗时 |
 

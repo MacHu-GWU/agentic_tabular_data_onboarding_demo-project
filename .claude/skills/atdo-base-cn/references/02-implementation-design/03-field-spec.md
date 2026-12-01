@@ -31,13 +31,15 @@ class FieldSpec(BaseModel):                     # frozen
     on_parse_error: Policy = Policy.DROP_ROW
     on_null: Policy = Policy.DROP_ROW
     on_duplicate: Policy = Policy.ERROR
-    # 阈值覆盖, None 表示用全局默认值
+    # 阈值覆盖, None 表示用全局默认值 (由 RankingConfig / ValidationConfig 解析)
     min_parse_rate: float | None = None
     fuzzy_threshold: float | None = None
     review_threshold: float | None = None
 
     def render_for_agent(self) -> str: ...
 ```
+
+失败策略的五个值与 `../01-requirements/04-target-schema.md` 中的五种策略一一对应: 报错 `ERROR`, 隔离整行 `DROP_ROW`, 置空 `SET_NULL`, 保留第一条 `KEEP_FIRST`, 只警告 `WARN`.
 
 ## 属性说明
 
@@ -58,7 +60,7 @@ class FieldSpec(BaseModel):                     # frozen
 | `on_parse_error` | 单元格非空但解析失败时的处理 | E |
 | `on_null` | 非 nullable 字段遇到空值时的处理. nullable 字段忽略此属性 | E |
 | `on_duplicate` | distinct 字段遇到重复值时的处理. 非 distinct 字段忽略此属性 | V, E |
-| `min_parse_rate` | 一个源列要成为该字段的候选, 非空值的解析成功率至少多少. 脏值多的字段调低 | R |
+| `min_parse_rate` | 一个源列要成为该字段的候选, 非空值的解析成功率至少多少. 脏值多的字段调低. Plan 校验也不允许 agent 用低于它的列 | R, V |
 | `fuzzy_threshold` | tier 3 fuzzy 匹配的最低相似度. 名字很短 (如 `id`) 的字段应调高 | R |
 | `review_threshold` | agent 给出的置信度低于此值时, 映射转成 issue 交给人. 越关键的字段越应调高 | V |
 
@@ -66,7 +68,7 @@ class FieldSpec(BaseModel):                     # frozen
 
 ## Field Def Enum
 
-每个业务定义一个 `enum.Enum` 子类, 成员名等于字段名, 成员值是 `FieldSpec`. 成员声明顺序就是结果表的列顺序, 也是渲染给 agent 的顺序.
+Target Schema 在代码中写成 Field Def Enum: 每个业务定义一个 `enum.Enum` 子类, 成员名等于字段名, 成员值是 `FieldSpec`. 成员声明顺序就是结果表的列顺序, 也是渲染给 agent 的顺序. 所有阶段都以它为第一个参数.
 
 ```python
 class OrderFields(enum.Enum):
@@ -93,7 +95,7 @@ Field Def Enum 在使用前必须通过自检, 任何一条不满足都报错并
 - `on_null` 不能是 `SET_NULL` 或 `KEEP_FIRST`.
 - `on_parse_error` 不能是 `KEEP_FIRST`; 为 `SET_NULL` 或 `WARN` 时字段必须 nullable (这两种策略都会让 Typed Table 中出现 null).
 - `on_duplicate` 不能是 `SET_NULL`.
-- 三个阈值不为 None 时必须在 0 到 1 之间.
+- 三个阈值不为 None 时必须在 0 到 1 之间. 注意 0 是一个有效的覆盖值 ("接受任何解析率"), 不等于 "未设置".
 - 每个字段的 tier 1 名字 (`field_name`, `display_name`, `candidate_columns`) 归一化后, 不能和另一个字段的 tier 1 名字重复.
 
 ## 列名归一化

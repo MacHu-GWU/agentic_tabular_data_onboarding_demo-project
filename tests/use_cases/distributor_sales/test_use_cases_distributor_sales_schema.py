@@ -8,10 +8,8 @@ import pytest
 
 import datetime
 
-from agentic_tabular_data_onboarding_demo.core.m02_field_spec import (
-    check_field_def_enum,
-)
-from agentic_tabular_data_onboarding_demo.core.m02_field_spec import iter_field_specs
+from agentic_tabular_data_onboarding_demo.core.api import check_field_def_enum
+from agentic_tabular_data_onboarding_demo.core.api import iter_field_specs
 
 
 def test_schema_is_valid():

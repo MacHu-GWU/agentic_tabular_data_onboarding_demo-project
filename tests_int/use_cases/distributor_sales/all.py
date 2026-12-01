@@ -5,7 +5,7 @@ if __name__ == "__main__":
 
     run_cov_test(
         __file__,
-        "agentic_tabular_data_onboarding_demo.core",
+        "agentic_tabular_data_onboarding_demo.use_cases.distributor_sales",
         is_folder=True,
         preview=False,
     )

@@ -2,9 +2,9 @@
 
 ## Executor
 
-- **输入**: Raw Table, 已 resolved 的 `MappingPlan`, Field Def Enum.
+- **输入**: Field Def Enum, Raw Table, 已 resolved 的 `MappingPlan`.
 - **输出**: Mapped Table, Normalized Table, Typed Table, quarantine 表, Finding 列表. 四种数据形态的定义见 `../01-requirements/05-data-lifecycle.md`.
-- 不调用 LLM. 尽量逐列向量化, 不写 Python 逐行循环可以避免的地方.
+- 不调用 LLM. 每个单元格都要经过 parser (纯 Python), 所以按列逐格解析; 这一步的耗时与行数成正比, 但与 LLM 成本无关. 超出单机内存的数据量不在范围内.
 
 处理顺序:
 
@@ -19,7 +19,7 @@
 
 单元格级的失败策略只影响 Normalized 和 Typed Table: `SET_NULL` 和解析失败时的 `WARN` 都让该单元格在这两张表中为 null, 而 Mapped Table 保留原值. 重复值的 `WARN` 保留所有重复行.
 
-每一次 `DROP_ROW`, `SET_NULL`, `KEEP_FIRST`, `WARN` 都按 (字段, 失败类型) 聚合产生一条 Finding. 任何 `ERROR` 让结果为 failed.
+每一次 `DROP_ROW`, `SET_NULL`, `KEEP_FIRST`, `WARN` 都按 (字段, 失败类型) 聚合产生一条 Finding, `DROP_ROW` 和 `KEEP_FIRST` 的 Finding 标明行已被隔离. 任何 `ERROR` 让结果为 failed.
 
 ## Status 判定
 
@@ -47,21 +47,23 @@ class Finding(BaseModel):
     affected_count: int
     examples: list[str]             # 最多 5 个原值
     action_taken: str               # 例: "rows quarantined", "cells set to null"
+    rows_quarantined: bool          # 受影响的行是否被移入 quarantine
     message: str
 
 class OnboardingResult(BaseModel):
     status: T.Literal["success", "partial", "needs_review", "failed"]
-    plan: MappingPlan
+    source_path: str                    # 源文件路径, 报告和审计用
+    plan: MappingPlan                   # 校验后的 Plan, issue 上带证据
     mapped_df: pl.DataFrame | None      # 以下三张仅 success / partial 有
     normalized_df: pl.DataFrame | None
     typed_df: pl.DataFrame | None
     quarantine_df: pl.DataFrame | None  # _row_no + 全部原始列 + _reason (如 "quantity: parse_failure", 多个原因用 "; " 连接)
     findings: list[Finding]
-    context: MappingContext | None      # agent 看到的 Mapping Context, 由 onboard 填入, 用于报告和审计
-    agent_run: AgentRun | None          # agent 的轮数, token, 耗时, 工具调用, 由 onboard 填入 (见 06)
-
-    def render_report(self) -> str: ...  # Markdown: status, 映射表, issues, findings 摘要
+    context: MappingContext | None      # agent 看到的 Mapping Context, 由入口填入, 用于报告和审计
+    agent_run: AgentRun | None          # agent 的轮数, token, 耗时, 工具调用, 由入口填入 (见 06)
 ```
+
+给人看的报告不是这个 model 的方法, 而是单独的一步, 见 `10-report.md`.
 
 needs_review 时不执行, 结果只带 Plan 和读表阶段的 info Finding (重复列名).
 

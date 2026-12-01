@@ -3,6 +3,11 @@
 """
 Workspace: the Raw Table loaded into an in-memory SQLite database, so the agent
 can explore it with read-only SQL.
+
+Entry point: :class:`Workspace` and its :meth:`Workspace.query`, which returns
+a :class:`SqlResult`.
+
+Design: ``atdo-base-cn/references/02-implementation-design/04-raw-table-and-workspace.md``.
 """
 
 from __future__ import annotations
@@ -49,14 +54,15 @@ def _read_only_authorizer(action: int, *args: T.Any) -> int:
 
 class SqlResult(BaseModel):
     """
-    The result of one query, truncated to the requested limit.
+    The result of one query, truncated to the requested limit. The agent reads
+    it as the output of its ``run_sql`` tool.
     """
 
     # fmt: off
-    columns: list[str] = Field(default_factory=list)  #: Result column names.
-    rows: list[list[str | int | float | None]] = Field(default_factory=list)  #: Result rows, at most the limit.
-    truncated: bool = Field(default=False)  #: True when more rows were available than returned.
-    error: str | None = Field(default=None)  #: The SQLite error message when the query failed.
+    columns: list[str] = Field(default_factory=list, description="Result column names.")
+    rows: list[list[str | int | float | None]] = Field(default_factory=list, description="Result rows, at most the limit.")
+    truncated: bool = Field(default=False, description="True when more rows were available than returned.")
+    error: str | None = Field(default=None, description="The SQLite error message when the query failed; fix the query and try again.")
     # fmt: on
 
 
@@ -90,7 +96,8 @@ class Workspace:
     def query(self, sql: str, limit: int = DEFAULT_LIMIT) -> SqlResult:
         """
         Run one read-only SQL statement. Never raises on a bad query; the
-        error is returned in :attr:`SqlResult.error` so the agent can fix it.
+        error is returned in the ``error`` field of :class:`SqlResult`, so the agent
+        can fix it.
 
         :param limit: rows to return, clamped to between 1 and :data:`MAX_LIMIT`.
         """

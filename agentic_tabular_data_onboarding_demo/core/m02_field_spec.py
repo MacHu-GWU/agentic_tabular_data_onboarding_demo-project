@@ -2,11 +2,17 @@
 
 """
 Field Spec: the declaration of one target field, the only place business
-knowledge lives. A business defines its Target Schema as an ``enum.Enum`` whose
-members are named after the fields and whose values are :class:`FieldSpec`.
+knowledge lives. A business declares its Target Schema as a Field Def Enum: an
+``enum.Enum`` whose members are named after the fields and whose values are
+:class:`FieldSpec`.
 
 Also holds the column-name normalization shared by the schema self-check and
 candidate ranking.
+
+Entry point: :class:`FieldSpec`, and :func:`check_field_def_enum`, which every
+Field Def Enum must pass.
+
+Design: ``atdo-base-cn/references/02-implementation-design/03-field-spec.md``.
 """
 
 from __future__ import annotations
@@ -64,18 +70,19 @@ class Policy(str, enum.Enum):
     """
 
     # fmt: off
-    ERROR = "error"  # Fail the whole run.
-    DROP_ROW = "drop_row"  # Move the whole row to quarantine.
-    SET_NULL = "set_null"  # Set the cell to null and keep the row. Only for nullable fields.
-    KEEP_FIRST = "keep_first"  # For duplicates only: keep the earliest row, quarantine the others.
-    WARN = "warn"  # Keep the row and only record a finding.
+    ERROR = "error"  #: Fail the whole run.
+    DROP_ROW = "drop_row"  #: Move the whole row to quarantine.
+    SET_NULL = "set_null"  #: Set the cell to null and keep the row. Only for nullable fields.
+    KEEP_FIRST = "keep_first"  #: For duplicates only: keep the earliest row, quarantine the others.
+    WARN = "warn"  #: Keep the row and only record a finding.
     # fmt: on
 
 
 class FieldSpec(BaseModel):
     """
-    The full declaration of one target field. See the atdo design docs for how
-    each stage uses each attribute.
+    The full declaration of one target field. Threshold attributes left as None
+    use the global value of :class:`~.m05_candidates.RankingConfig` or
+    :class:`~.m07_plan_validation.ValidationConfig`, which resolve them.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -174,15 +181,17 @@ def _check_one_field(name: str, spec: FieldSpec) -> list[str]:
     return errors
 
 
-def check_field_def_enum(enum_class: type[enum.Enum]) -> None:
+def check_field_def_enum(field_def_enum: type[enum.Enum]) -> None:
     """
-    Check that an enum of :class:`FieldSpec` is a valid Target Schema.
+    Check that a Field Def Enum is a valid Target Schema: every value is a
+    :class:`FieldSpec` named after its member, policies fit the field, there is
+    exactly one identifier, and no two fields share a tier 1 name.
 
     :raises FieldDefEnumError: listing every violation at once.
     """
     errors: list[str] = []
     specs: list[FieldSpec] = []
-    for member in enum_class:
+    for member in field_def_enum:
         if not isinstance(member.value, FieldSpec):
             errors.append(f"{member.name}: value is not a FieldSpec")
             continue
@@ -208,13 +217,13 @@ def check_field_def_enum(enum_class: type[enum.Enum]) -> None:
     if errors:
         message = "\n".join(f"- {error}" for error in errors)
         raise FieldDefEnumError(
-            f"invalid field def enum {enum_class.__name__}:\n{message}"
+            f"invalid field def enum {field_def_enum.__name__}:\n{message}"
         )
 
 
-def iter_field_specs(enum_class: type[enum.Enum]) -> T.Iterator[FieldSpec]:
+def iter_field_specs(field_def_enum: type[enum.Enum]) -> T.Iterator[FieldSpec]:
     """
-    The field specs of a field def enum, in declaration order.
+    The field specs of a Field Def Enum, in declaration order.
     """
-    for member in enum_class:
+    for member in field_def_enum:
         yield member.value
