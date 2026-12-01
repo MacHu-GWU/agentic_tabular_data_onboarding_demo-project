@@ -84,9 +84,6 @@ The whole design follows one rule: **the LLM judges, deterministic code executes
 
 It starts with a schema you declare once. Each target field is a ``FieldSpec``: its type and a parser that holds exactly the dirty values the business tolerates (thousands separators, currency symbols, an ordered list of date formats, enum spellings), whether it is required, nullable, unique, or the primary key, hints about its name, and what to do when a value fails (quarantine the row, set the cell to null, keep the first duplicate, warn, or stop). This is the only place business knowledge lives: a new kind of data needs a new schema, not new code or a new prompt.
 
-.. image:: https://agentic-tabular-data-onboarding-demo.readthedocs.io/en/latest/_static/atdo-flow.svg
-    :alt: Schema and file go to candidate ranking (code), then the agent (LLM) returns a plan, which validation (code) checks; a plan with no issues is executed into a clean table, a plan with issues stops for review with a report.
-
 Then every upload goes through four stages:
 
 1. **Rank candidates (code).** Before any LLM call, code reads the file with every cell as a string, then measures every (field, column) pair: how well the name matches, what share of the values the field's parser accepts, how many are empty or unique. It ranks a shortlist of candidate columns for every field and profiles every column.
