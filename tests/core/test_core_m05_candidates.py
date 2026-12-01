@@ -11,6 +11,9 @@ from agentic_tabular_data_onboarding_demo.core.m05_candidates import (
     build_mapping_context,
 )
 
+from agentic_tabular_data_onboarding_demo.core.m05_candidates import ColumnComparison
+from agentic_tabular_data_onboarding_demo.core.m05_candidates import compare_columns
+
 import pytest
 
 import enum
@@ -234,10 +237,53 @@ def test_build_mapping_context(table):
         "quantity",
         "order_date",
     ]
-    assert context.fields[0].spec.startswith("field_name: order_id")
     assert context.fields[0].candidates[0].column == "Order No."
     assert [c.column for c in context.columns] == table.columns
     assert MappingContext.model_validate_json(context.model_dump_json()) == context
+
+
+class TestCompareColumns:
+    def test_dates(self, tmp_path):
+        table = make_table(
+            tmp_path,
+            "A\tB\n2026-10-01\t2026-10-02\n2026-10-03\t2026-10-03\n2026-10-05\t2026-10-04\nbad\t2026-10-01\n",
+        )
+        comparison = compare_columns(ORDER_DATE, table, "A", "B")
+        assert isinstance(comparison, ColumnComparison)
+        assert comparison.ordered is True
+        assert comparison.counts == {
+            "a_less_than_b": 1,
+            "a_equal_b": 1,
+            "a_greater_than_b": 1,
+        }
+        assert comparison.not_comparable == 1
+        assert comparison.compared_rows == 3
+        assert comparison.examples["a_less_than_b"][0].row_no == 1
+        assert comparison.summary() == (
+            "`A` is earlier than `B` in 1 rows, the same in 1, and later in 1; 1 rows could not be compared."
+        )
+
+    def test_numbers(self, tmp_path):
+        table = make_table(tmp_path, "A\tB\n1\t2\n")
+        comparison = compare_columns(QUANTITY, table, "A", "B")
+        assert (
+            comparison.summary()
+            == "`A` is smaller than `B` in 1 rows, the same in 0, and larger in 0."
+        )
+
+    def test_unordered(self, tmp_path):
+        table = make_table(tmp_path, "A\tB\nx\tx\ny\tz\n")
+        comparison = compare_columns(ORDER_ID, table, "A", "B")
+        assert comparison.ordered is False
+        assert comparison.counts == {"a_equal_b": 1, "a_differs_from_b": 1}
+        assert comparison.summary() == "`A` equals `B` in 1 rows and differs in 1."
+
+    def test_examples_capped(self, tmp_path):
+        table = make_table(tmp_path, "A\tB\n" + "1\t2\n" * 10)
+        assert (
+            len(compare_columns(QUANTITY, table, "A", "B").examples["a_less_than_b"])
+            == 3
+        )
 
 
 if __name__ == "__main__":

@@ -12,6 +12,7 @@ from pathlib import Path
 from pydantic import BaseModel
 from pydantic import Field
 
+from ...core.m06_mapping_plan import IssueKind
 from ...core.m06_mapping_plan import ColumnMapping
 from ...core.m06_mapping_plan import MappingIssue
 from ...core.m06_mapping_plan import MappingPlan
@@ -31,6 +32,7 @@ class GoldenCase(BaseModel):
     filename: str = Field()  #: File name under the use case data folder.
     sources: dict[str, str | None] = Field()  #: Field to expected source column, for every field the agent should resolve; None means an optional field with no column.
     issue_fields: dict[str, list[str]] = Field(default_factory=dict)  #: Field the agent should not resolve, to the candidate columns it should name.
+    issue_kinds: dict[str, IssueKind] = Field(default_factory=dict)  #: Issue kind per issue field; default ambiguous when columns are named, else no_candidate.
     expected_status: Status = Field()  #: Final status of a correct run.
     expected_issue_kinds: list[str] = Field(default_factory=list)  #: Sorted issue kinds after plan validation.
     expected_quarantine: int = Field(default=0)  #: Quarantined rows after execution.
@@ -65,6 +67,7 @@ class GoldenCase(BaseModel):
             kind = "ambiguous"
             if not columns:
                 kind = "no_candidate"
+            kind = self.issue_kinds.get(field_name, kind)
             issues.append(
                 MappingIssue(
                     field_name=field_name,
@@ -76,7 +79,7 @@ class GoldenCase(BaseModel):
         return MappingPlan(mappings=mappings, issues=issues)
 
 
-#: Golden answers of the five mock files, in file order.
+#: Golden answers of the mock files, in file order.
 GOLDEN_CASES: list[GoldenCase] = [
     GoldenCase(
         filename="01-clean.tsv",
@@ -137,6 +140,44 @@ GOLDEN_CASES: list[GoldenCase] = [
         issue_fields={"quantity": []},
         expected_status="needs_review",
         expected_issue_kinds=["duplicate_identifier", "no_candidate"],
+    ),
+    GoldenCase(
+        filename="06-large-clean.tsv",
+        sources={
+            "order_id": "Order ID",
+            "order_date": "Order Date",
+            "quantity": "Qty",
+            "amount": "Total",
+            "status": "Status",
+        },
+        expected_status="success",
+    ),
+    GoldenCase(
+        filename="07-large-sparse-errors.tsv",
+        sources={
+            "order_id": "Order ID",
+            "order_date": "Order Date",
+            "quantity": "Quantity",
+            "amount": "Amount",
+            "status": "Status",
+        },
+        expected_status="partial",
+        expected_quarantine=4,
+        expected_warnings=3,
+        expected_infos=1,
+    ),
+    GoldenCase(
+        filename="08-large-threshold-edge.tsv",
+        sources={
+            "order_id": "Order ID",
+            "quantity": "Quantity",
+            "amount": "Amount",
+            "status": "Status",
+        },
+        issue_fields={"order_date": ["Order Date"]},
+        issue_kinds={"order_date": "bad_values"},
+        expected_status="needs_review",
+        expected_issue_kinds=["bad_values"],
     ),
 ]
 

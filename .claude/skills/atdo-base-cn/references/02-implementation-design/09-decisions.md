@@ -27,6 +27,12 @@
 | 给 agent 的提示 | 只用 `description` | 另设 playbook 属性 | 字段越少越好, 一处写清楚即可 |
 | 失败策略默认值 | 解析失败和非空字段遇空 `DROP_ROW`, 重复值 `ERROR` | 默认 `WARN` 或 `SET_NULL` | 宁可隔离和停下, 不放过脏数据; 重复往往意味着映射或源数据有根本问题 |
 | `is_identifier` 的隐含约束 | 显式写出 required, 非 nullable, distinct, 自检保证 | 设了 identifier 自动推出 | 读 schema 的人能直接看到全部约束 |
+| 提示词放在哪 | Jinja2 Markdown 模板文件, 变量来自 `AgentConfig`, `ValidationConfig`, `RankingConfig` 和工具列表; Jinja2 因此是核心依赖 | Python 字符串常量 | 提示词要随用例变化 (源列复用, 置信度阈值, 跨字段事实, 额外工具), Markdown 文件也更容易读和改 |
+| 提示词里的规则从哪来 | 与 Plan 校验共用 `ValidationConfig` | 提示词单独写死 | agent 被告知的规则和确定性校验的规则永远一致 |
+| 输入 JSON 的说明从哪来 | 由 `MappingContext` model 的 `Field(description=...)` 和 docstring 生成 | 在模板里手写 | 唯一的事实来源, 代码和提示词不会说两套话. 给 LLM 读的 model 用 description, 其他 model 用 `#:` 注释 |
+| agent 硬选一列怎么办 | 确定性检查: 平局 (名字等级和解析率都相同) 转 ambiguous; 用了或忽略了低于解析率门槛的列转 bad_values | 只加强提示词; 换更强的模型 | 2026-11-30 实测 Nova 2 Lite 在 04 上 3/3 硬选 Date 1, 在 08 上一次映射 75% 可解析的列, 一次用发货日期顶替订单日期. 提示词约束不住, 规则能 |
+| 问题证据由谁写 | 代码按 issue 类型从数据计算 | 让 agent 在 issue 里描述 | agent 会编造证据 (见 04 的 "Date 1 始终更早"); 代码算出的计数和原始行不会 |
+| 运行成本放哪 | 单独的 `AgentRun`, 挂在 `OnboardingResult` 上 | 放进 Mapping Plan | Plan 关于数据, 可复用; 成本只属于一次运行 |
 
 ## 第一版不做
 

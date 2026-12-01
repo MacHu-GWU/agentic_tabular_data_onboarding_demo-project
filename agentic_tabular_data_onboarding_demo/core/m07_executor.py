@@ -23,6 +23,7 @@ from .m02_field_spec import iter_field_specs
 from .m03_read_table import ROW_NO_COLUMN
 from .m03_read_table import RawTable
 from .m05_candidates import MappingContext
+from .m06_mapping_plan import AgentRun
 from .m06_mapping_plan import MappingPlan
 
 #: Row numbers kept in one finding.
@@ -85,6 +86,7 @@ class OnboardingResult(BaseModel):
     quarantine_df: pl.DataFrame | None = Field(default=None)  #: Rejected rows, all raw source columns, and the reason.
     findings: list[Finding] = Field(default_factory=list)  #: Problems found while executing.
     context: MappingContext | None = Field(default=None)  #: The Mapping Context the agent saw, set by onboard.
+    agent_run: AgentRun | None = Field(default=None)  #: Tokens, turns, and tool use of the agent, set by onboard.
     # fmt: on
 
     def render_report(self) -> str:

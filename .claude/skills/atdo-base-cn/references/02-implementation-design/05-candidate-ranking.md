@@ -73,7 +73,6 @@ class CandidateEvidence(BaseModel):
 
 class FieldContext(BaseModel):
     field_name: str
-    spec: str                              # FieldSpec.render_for_agent()
     candidates: list[CandidateEvidence]    # 已排序, 可能为空
 
 class ColumnProfile(BaseModel):
@@ -88,3 +87,25 @@ class MappingContext(BaseModel):
     fields: list[FieldContext]             # 顺序同 Field Def Enum
     columns: list[ColumnProfile]           # 全部源列, 不只是候选列
 ```
+
+## 列比较
+
+把两个源列用同一个字段的 parser 解析后逐行比较. agent 的工具和问题证据 (`07`) 都用它.
+
+```python
+class ColumnComparison(BaseModel):
+    column_a: str
+    column_b: str
+    field_name: str
+    value_kind: str            # parser 的 kind; int, float, date, datetime 有大小顺序
+    compared_rows: int         # 两边都解析成功且非空的行
+    not_comparable: int
+    counts: dict[str, int]     # 有序: a_less_than_b, a_equal_b, a_greater_than_b; 无序: a_equal_b, a_differs_from_b
+    examples: dict[str, list[ComparisonExample]]   # 每种结果最多 3 行 (row_no, a, b)
+
+    def summary(self) -> str: ...  # 给人看的一句话, 日期说 earlier / later, 数字说 smaller / larger
+```
+
+## 字段说明的写法
+
+`MappingContext` 这棵 model 树 (以及 `ColumnComparison`) 会被 agent 读到, 所以每个字段用 `Field(description=...)` 写给 agent 看的说明, class docstring 写整体说明. 系统提示词里 "What you receive" 一节由这些说明自动生成 (`06`), 代码和提示词不会说两套话.

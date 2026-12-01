@@ -8,19 +8,23 @@ from agentic_tabular_data_onboarding_demo.core.m10_report import default_slug
 from agentic_tabular_data_onboarding_demo.core.m10_report import make_report_paths
 from agentic_tabular_data_onboarding_demo.core.m10_report import markdown_cell
 from agentic_tabular_data_onboarding_demo.core.m10_report import markdown_text
-from agentic_tabular_data_onboarding_demo.core.m10_report import tidy_markdown
 from agentic_tabular_data_onboarding_demo.core.m10_report import render_report
 from agentic_tabular_data_onboarding_demo.core.m10_report import write_report
 
 import pytest
 
-import sys
 import datetime
 from pathlib import Path
 
 import polars as pl
 
+from agentic_tabular_data_onboarding_demo.core.m06_mapping_plan import ColumnMapping
+from agentic_tabular_data_onboarding_demo.core.m06_mapping_plan import MappingIssue
 from agentic_tabular_data_onboarding_demo.core.m06_mapping_plan import MappingPlan
+from agentic_tabular_data_onboarding_demo.core.m06_mapping_plan import ToolUsage
+from agentic_tabular_data_onboarding_demo.core.m06_mapping_plan import AgentRun
+from agentic_tabular_data_onboarding_demo.core.m06_mapping_plan import MappingOutcome
+from agentic_tabular_data_onboarding_demo.core.m07_executor import Finding
 from agentic_tabular_data_onboarding_demo.core.m07_executor import OnboardingResult
 from agentic_tabular_data_onboarding_demo.core.m09_onboard import onboard
 from agentic_tabular_data_onboarding_demo.use_cases.distributor_sales.golden import (
@@ -105,64 +109,179 @@ def test_markdown_cells(value, cell, text):
     assert markdown_text(value) == text
 
 
-def test_tidy_markdown():
-    assert tidy_markdown("\n\n# a\n\n\n\nb\n\n\n") == "# a\n\nb\n"
+def mapped_plan(
+    case: GoldenCase, **overrides: tuple[str | None, float, str]
+) -> MappingPlan:
+    mappings = []
+    for field_name, source in case.sources.items():
+        mappings.append(
+            ColumnMapping(
+                field_name=field_name,
+                source_column=source,
+                confidence=0.95,
+                rationale="name",
+            )
+        )
+    for field_name, (source, confidence, rationale) in overrides.items():
+        mappings.append(
+            ColumnMapping(
+                field_name=field_name,
+                source_column=source,
+                confidence=confidence,
+                rationale=rationale,
+            )
+        )
+    return MappingPlan(mappings=mappings)
+
+
+def headings(text: str) -> list[str]:
+    return [line for line in lines_of(text) if line.startswith("## ")]
 
 
 class TestRenderReport:
-    def test_partial_report(self):
-        case = get_golden_case("03-dirty-values.tsv")
+    def test_success(self):
+        case = get_golden_case("02-renamed.tsv")
         text = render_report(run_golden(case), case.path, model_id="model-x")
         lines = lines_of(text)
-        assert lines[0] == "# Onboarding report: `03-dirty-values.tsv`"
-        assert "- Model: `model-x`" in lines
-        assert [line for line in lines if line.startswith("## ")] == [
-            "## 1. Mapping Context",
-            "## 2. Mapping Plan",
-            "## 3. Mapped Table",
-            "## 4. Normalized Table",
+        assert lines[0] == "# `02-renamed.tsv`: success"
+        assert "All 25 rows were loaded. 5 of 5 fields have a column." in lines
+        assert "| model | `model-x` |" in lines
+        assert headings(text) == [
+            "## How the columns were mapped",
+            "## What code saw before the agent ran",
+            "## Result tables",
+            "## Appendix: Mapping Context JSON",
         ]
         assert (
-            "| 1 | `Order Date` | 1 | 1.00 | 0.93 | 0.00 |  | 2026.10.08, 2026.10.10 |"
+            "| quantity | — | — | — | t4 · 1.00 | — | **t1 · 1.00** | — | — | — |"
+            in lines
+        )
+        assert lines[-1] == "</details>"
+        assert "\n\n\n" not in text
+
+    def test_partial_opens_with_what_was_set_aside(self):
+        case = get_golden_case("03-dirty-values.tsv")
+        text = render_report(run_golden(case), case.path)
+        lines = lines_of(text)
+        assert lines[0] == "# `03-dirty-values.tsv`: partial"
+        assert (
+            "24 of 30 rows were loaded; 6 were set aside. 5 of 5 fields have a column."
+            in lines
+        )
+        assert headings(text)[0] == "## What was set aside"
+        assert (
+            "| quantity | null value | 2 | 8, 21 | N/A, - | rows quarantined |" in lines
+        )
+        assert "Also noted, without setting rows aside:" in lines
+        assert (
+            "| status | parse failure | 2 | 3, 14 | awaiting payment, shipped, then returned by customer | cells set to null |"
             in lines
         )
         assert (
-            "| info | parse_failure | status | 2 | 3, 14 | awaiting payment, shipped, then returned by customer | cells set to null |"
-            in lines
-        )
-        assert "Quarantined rows: 6" in lines
-        assert (
-            "| 3 | BL-30003 | 10/09/2026 | 13 | USD 296.40 | awaiting payment |"
+            "| 25 | BL-30025 | 2026-10-14 | 2026-10-19 | 60 | 1.440,00 | Returned (damaged cases) | amount: parse_failure |"
             in lines
         )
         assert "| 3 | BL-30003 | 2026-10-09 | 13 | 296.4 | *null* |" in lines
-        assert "```json" in lines
-        assert "\n\n\n" not in text
+
+    def test_needs_review_tie(self):
+        case = get_golden_case("04-ambiguous.tsv")
+        plan = mapped_plan(case, order_date=("Date 1", 0.9, "the only one left"))
+        result = onboard(
+            case.path, OrderFields, mapping_step=lambda session, context: plan
+        )
+        text = render_report(result, case.path)
+        lines = lines_of(text)
+        assert lines[0] == "# `04-ambiguous.tsv`: needs review"
+        assert (
+            "1 question needs your decision before this file can be loaded. Nothing was loaded yet."
+            in lines
+        )
+        assert headings(text)[0] == "## What needs your decision"
+        assert "### 1. `order_date`: which column holds it?" in lines
+        assert "**The columns in question**" in lines
+        assert "| `Date 1` | 2 | 100% | 0% |  |  |" in lines
+        assert (
+            "- `Date 1` is earlier than `Date 2` in 13 rows, the same in 0, and later in 12."
+            in lines
+        )
+        assert "| 2 | 10/07/2026 | 10/05/2026 |" in lines
+        assert any(line.startswith("**What to change in the file:**") for line in lines)
+        assert "## Result tables" not in text
+
+    def test_needs_review_missing_and_duplicates(self):
+        case = get_golden_case("05-broken.tsv")
+        text = render_report(run_golden(case), case.path)
+        lines = lines_of(text)
+        assert (
+            "2 questions need your decision before this file can be loaded. Nothing was loaded yet."
+            in lines
+        )
+        assert "### 1. `quantity`: no column holds it" in lines
+        assert "**How every column fares for this field**" in lines
+        assert "### 2. `order_id`: values repeat" in lines
+        assert "| `ON-7003` | 3, 7 |" in lines
+        assert any(line.startswith("| 3 | ON-7003 |") for line in lines)
+
+    def test_failed(self):
+        finding = Finding(
+            severity="error",
+            kind="duplicate_value",
+            field_name="order_id",
+            affected_count=2,
+            message="dupes",
+        )
+        result = OnboardingResult(
+            status="failed", plan=MappingPlan(), findings=[finding]
+        )
+        text = render_report(result, "a.tsv")
+        assert "The run failed; nothing was loaded." in text
+        assert "| order_id | duplicate value | 2 |  |  | dupes |" in text
+        assert "## What code saw before the agent ran\n\nNot available." in text
+        assert "No field was mapped." in text
+        assert "## Appendix" not in text
+
+    def test_issue_without_evidence(self):
+        issue = MappingIssue(
+            field_name=None, kind="other", message="the agent returned no plan"
+        )
+        result = OnboardingResult(
+            status="needs_review", plan=MappingPlan(issues=[issue])
+        )
+        text = render_report(result, "a.tsv")
+        assert "### 1. The plan: the agent could not finish" in text
+        assert "**What to change" not in text
+
+    def test_agent_run(self):
+        case = get_golden_case("01-clean.tsv")
+        run = AgentRun(
+            model_id="m",
+            stop_reason="end_turn",
+            turns=3,
+            input_tokens=900,
+            output_tokens=100,
+            total_tokens=1000,
+            seconds=2.5,
+            tools=[ToolUsage(name="probe_field", calls=2, errors=1, seconds=0.01)],
+        )
+
+        def step(session, context):
+            return MappingOutcome(plan=case.plan(), agent_run=run)
+
+        text = render_report(
+            onboard(case.path, OrderFields, mapping_step=step), case.path
+        )
+        lines = lines_of(text)
+        assert "| agent run | 3 turns, 2 tool calls, 1000 tokens, 2.50 s |" in lines
+        assert "## Agent run" in lines
+        assert "| tokens in / out / total | 900 / 100 / 1000 |" in lines
+        assert "| `probe_field` | 2 | 1 | 0.01 |" in lines
 
     def test_tables_are_separated_by_blank_lines(self):
-        case = get_golden_case("02-renamed.tsv")
+        case = get_golden_case("03-dirty-values.tsv")
         lines = lines_of(render_report(run_golden(case), case.path))
         for index, line in enumerate(lines):
             if line.startswith("|") and not lines[index - 1].startswith("|"):
                 assert lines[index - 1] == ""
-
-    def test_needs_review_report(self):
-        case = get_golden_case("05-broken.tsv")
-        text = render_report(run_golden(case), case.path)
-        assert "- Model:" not in text
-        assert text.count("Not produced: status is needs_review.") == 2
-        assert "| quantity | no_candidate |" in text
-        assert "| order_id | duplicate_identifier | Order Number |" in text
-        assert "### Field `quantity`\n\nNo candidate column." in text
-        assert "Quarantined rows" not in text
-
-    def test_without_context_and_mappings(self):
-        result = OnboardingResult(status="needs_review", plan=MappingPlan())
-        text = render_report(result, "a.tsv")
-        assert "## 1. Mapping Context\n\nNot available." in text
-        assert "### Mappings\n\nNone." in text
-        assert "### Issues\n\nNone." in text
-        assert "### Findings\n\nNone." in text
 
     def test_long_table_is_sampled(self, tmp_path):
         case = get_golden_case("01-clean.tsv")
@@ -181,20 +300,14 @@ class TestRenderReport:
     def test_custom_template(self, tmp_path):
         template = tmp_path / "mine.jinja"
         template.write_text(
-            "{{ source_name }} {{ result.status }} {{ 0.5 | num }} {{ None | cell }}\n",
+            "{{ source_name }} {{ result.status }} {{ 0.5 | num }} {{ 0.5 | pct }} {{ None | cell }}\n",
             encoding="utf-8",
         )
         result = OnboardingResult(status="failed", plan=MappingPlan())
         assert (
             render_report(result, "dir/a.tsv", template_path=template)
-            == "a.tsv failed 0.50 *null*\n"
+            == "a.tsv failed 0.50 50% *null*\n"
         )
-
-    def test_missing_jinja2(self, monkeypatch):
-        monkeypatch.setitem(sys.modules, "jinja2", None)
-        result = OnboardingResult(status="failed", plan=MappingPlan())
-        with pytest.raises(ImportError, match="report"):
-            render_report(result, "a.tsv")
 
 
 class TestWriteReport:
@@ -204,7 +317,7 @@ class TestWriteReport:
         written = write_report(run_golden(case), case.path, paths, model_id="m")
         assert written == [paths.report, paths.normalized]
         assert paths.report.read_text(encoding="utf-8").startswith(
-            "# Onboarding report"
+            "# `03-dirty-values.tsv`: partial"
         )
         tsv = pl.read_csv(paths.normalized, separator="\t", infer_schema=False)
         assert tsv.height == 24

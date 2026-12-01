@@ -12,14 +12,14 @@ agentic_tabular_data_onboarding_demo/
 │   ├── __init__.py
 │   ├── api.py
 │   ├── m01_parsers.py ... m10_report.py
-│   └── templates/onboarding_report.md.jinja   # m10 的默认报告模板
+│   └── templates/                  # Jinja2 模板: system_prompt.md.jinja, user_prompt.md.jinja (m08), onboarding_report.md.jinja (m10)
 └── use_cases/
     └── distributor_sales/         # 03-test-use-case 的落地, 依赖 core
         ├── __init__.py
         ├── api.py
         ├── schema.py              # OrderFields
         ├── golden.py              # 每个 mock 文件的标答 (GoldenCase): 期望的源列, 应成为 issue 的字段, status, issue 类型, quarantine 行数, finding 数; plan() 给出标答 Plan
-        └── data/01-clean.tsv ... data/05-broken.tsv
+        └── data/01-clean.tsv ... data/08-large-threshold-edge.tsv
 tests/
 ├── core/test_core_m01_parsers.py ... test_core_m09_onboard.py, all.py
 └── use_cases/distributor_sales/test_use_cases_distributor_sales_*.py, all.py
@@ -37,11 +37,11 @@ tests_manual/onboard_file.py       # 手动跑一个文件, 输出报告和 Norm
 | `m02_field_spec` | `03-field-spec.md` | `Policy`, `FieldSpec`, `FieldDefEnumError`, `check_field_def_enum`, `iter_field_specs`, `tokenize_name`, `compact_name` | m01 |
 | `m03_read_table` | `04-raw-table-and-workspace.md` | `ROW_NO_COLUMN`, `FileFormat`, `RawTable`, `detect_file_format`, `read_table` | 无 |
 | `m04_workspace` | `04-raw-table-and-workspace.md` | `TABLE_NAME`, `SqlResult`, `Workspace` | m03 |
-| `m05_candidates` | `05-candidate-ranking.md` | `RankingConfig`, `CandidateEvidence`, `FieldContext`, `ColumnProfile`, `MappingContext`, `match_name`, `compute_evidence`, `rank_candidates`, `profile_column`, `build_mapping_context` | m01, m02, m03 |
-| `m06_mapping_plan` | `06-mapping-agent.md` (输出模型), `07-plan-validation.md` | `IssueKind`, `ColumnMapping`, `MappingIssue`, `MappingPlan`, `ValidationConfig`, `validate_plan` | m02, m03 |
-| `m07_executor` | `08-executor-and-result.md` | `Severity`, `FindingKind`, `Status`, `Finding`, `OnboardingResult`, `renamed_column_findings`, `execute`, `needs_review_result` | m01, m02, m03, m06 |
-| `m08_agent` | `06-mapping-agent.md` | `OnboardingSession` (工具), `METHOD_PROMPT`, `FieldDecision`, `AgentAnswer`, `plan_from_answer`, `build_system_prompt`, `build_user_prompt`, `build_agent`, `plan_from_result`, `no_plan_returned`, `run_mapping_agent` | m02, m03, m04, m05, m06 |
-| `m10_report` (可选) | `10-report.md` | `TableSample`, `ReportPaths`, `sample_table`, `default_slug`, `make_report_paths`, `markdown_cell`, `markdown_text`, `tidy_markdown`, `render_report`, `write_report` | m07 |
+| `m05_candidates` | `05-candidate-ranking.md` | `RankingConfig`, `CandidateEvidence`, `FieldContext`, `ColumnProfile`, `MappingContext`, `ComparisonExample`, `ColumnComparison`, `compare_columns`, `match_name`, `compute_evidence`, `rank_candidates`, `profile_column`, `build_mapping_context` | m01, m02, m03 |
+| `m06_mapping_plan` | `06-mapping-agent.md` (输出模型, 运行统计), `07-plan-validation.md` | `IssueKind`, `ColumnMapping`, `IssueEvidence`, `MappingIssue`, `MappingPlan`, `ToolUsage`, `AgentRun`, `MappingOutcome`, `ValidationConfig`, `validate_plan`, `attach_issue_evidence` | m02, m03, m05 |
+| `m07_executor` | `08-executor-and-result.md` | `Severity`, `FindingKind`, `Status`, `Finding`, `OnboardingResult`, `renamed_column_findings`, `execute`, `needs_review_result` | m01, m02, m03, m05, m06 |
+| `m08_agent` | `06-mapping-agent.md` | `OnboardingSession` (工具), `TEMPLATES_DIR`, `DEFAULT_SYSTEM_PROMPT_TEMPLATE`, `DEFAULT_USER_PROMPT_TEMPLATE`, `tidy_markdown`, `render_template`, `docstring_paragraph`, `describe_model`, `AgentConfig`, `tool_summary`, `agent_run_from_metrics`, `model_id_of`, `FieldDecision`, `AgentAnswer`, `plan_from_answer`, `build_system_prompt`, `build_user_prompt`, `build_agent`, `plan_from_result`, `no_plan_returned`, `run_mapping_agent` | m02, m03, m04, m05, m06 |
+| `m10_report` | `10-report.md` | `TableSample`, `ReportPaths`, `sample_table`, `default_slug`, `make_report_paths`, `markdown_cell`, `markdown_text`, `render_report`, `write_report` | m07, m08 (模板工具) |
 | `m09_onboard` | `01-overview.md` | `MappingStep`, `OnboardingConfig`, `agent_mapping_step`, `onboard` (给 `model` 或 `mapping_step` 二选一) | 全部 |
 
 ```mermaid
@@ -49,8 +49,8 @@ flowchart LR
     m01 --> m02
     m03 --> m04
     m01 & m02 & m03 --> m05
-    m02 & m03 --> m06
-    m01 & m02 & m03 & m06 --> m07
+    m02 & m03 & m05 --> m06
+    m01 & m02 & m03 & m05 & m06 --> m07
     m02 & m03 & m04 & m05 & m06 --> m08
     m05 & m07 & m08 --> m09
 ```
@@ -65,11 +65,11 @@ flowchart LR
 | `polars` | `>=2.2.0,<3.0.0` | Raw Table 和三张结果表 |
 | `fastexcel` | `>=0.21.0,<0.22.0` | polars 读 Excel 的引擎 |
 | `strands-agents` | `>=1.68.0,<2.0.0` | Mapping Agent |
+| `jinja2` | `>=3.1.6,<4.0.0` | 提示词和报告模板 |
 
-四者都放 `dependencies`. 另外:
+以上都放 `dependencies`. 另外:
 
-- `report` extra: `jinja2>=3.1.6,<4.0.0`, 只有 `m10_report` 渲染报告时才导入; 核心流程不需要它.
-- test extra: `xlsxwriter>=3.3.5,<4.0.0` (测试里生成 .xlsx), `jinja2` (测试 `m10_report`, CI 只装 test extra).
+- test extra: `xlsxwriter>=3.3.5,<4.0.0` (测试里生成 .xlsx).
 - dev extra: `rich`, `fire` (tests_manual 脚本). 版本为 2026-11-30 时 PyPI 最新版, 都支持 Python 3.11+.
 
 ## 测试策略

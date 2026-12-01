@@ -4,6 +4,9 @@ from agentic_tabular_data_onboarding_demo.core.m09_onboard import OnboardingConf
 from agentic_tabular_data_onboarding_demo.core.m09_onboard import agent_mapping_step
 from agentic_tabular_data_onboarding_demo.core.m09_onboard import onboard
 
+from agentic_tabular_data_onboarding_demo.core.m06_mapping_plan import AgentRun
+from agentic_tabular_data_onboarding_demo.core.m06_mapping_plan import MappingOutcome
+
 import pytest
 
 import enum
@@ -13,6 +16,7 @@ from agentic_tabular_data_onboarding_demo.core.m02_field_spec import FieldDefEnu
 from agentic_tabular_data_onboarding_demo.core.m06_mapping_plan import ColumnMapping
 from agentic_tabular_data_onboarding_demo.core.m06_mapping_plan import MappingPlan
 from agentic_tabular_data_onboarding_demo.core.m06_mapping_plan import ValidationConfig
+from agentic_tabular_data_onboarding_demo.core.m08_agent import AgentConfig
 from agentic_tabular_data_onboarding_demo.use_cases.distributor_sales.golden import (
     GoldenCase,
 )
@@ -95,17 +99,41 @@ def test_onboard_uses_agent_step_when_given_a_model(monkeypatch):
     case = get_golden_case("02-renamed.tsv")
     seen = {}
 
-    def fake_agent_step(field_def_enum, model, max_turns):
+    def fake_agent_step(
+        field_def_enum, model, agent_config, validation_config, extra_tools
+    ):
         seen["model"] = model
-        seen["max_turns"] = max_turns
+        seen["max_turns"] = agent_config.max_turns
+        seen["reuse"] = validation_config.allow_column_reuse
+        seen["extra_tools"] = extra_tools
         return lambda session, context: case.plan()
 
     monkeypatch.setattr(m09_onboard, "agent_mapping_step", fake_agent_step)
+    config = OnboardingConfig(
+        agent=AgentConfig(max_turns=7),
+        validation=ValidationConfig(allow_column_reuse=True),
+    )
     result = onboard(
-        case.path, OrderFields, model="some-model", config=OnboardingConfig(max_turns=7)
+        case.path, OrderFields, model="some-model", config=config, extra_tools=["t"]
     )
     assert result.status == "success"
-    assert seen == {"model": "some-model", "max_turns": 7}
+    assert seen == {
+        "model": "some-model",
+        "max_turns": 7,
+        "reuse": True,
+        "extra_tools": ["t"],
+    }
+
+
+def test_extra_tools_need_a_model():
+    case = get_golden_case("01-clean.tsv")
+    with pytest.raises(ValueError):
+        onboard(
+            case.path,
+            OrderFields,
+            mapping_step=lambda session, context: case.plan(),
+            extra_tools=["t"],
+        )
 
 
 def test_low_confidence_from_step_needs_review():
@@ -124,6 +152,19 @@ def test_low_confidence_from_step_needs_review():
     assert result.status == "needs_review"
     assert [i.field_name for i in result.plan.issues] == ["amount"]
     assert isinstance(result.plan.mappings[0], ColumnMapping)
+
+
+def test_outcome_with_agent_run_and_issue_evidence():
+    case = get_golden_case("05-broken.tsv")
+    run = AgentRun(model_id="m", total_tokens=10)
+
+    def step(session, context):
+        return MappingOutcome(plan=case.plan(), agent_run=run)
+
+    result = onboard(case.path, OrderFields, mapping_step=step)
+    assert result.agent_run == run
+    assert result.status == "needs_review"
+    assert all(issue.evidence is not None for issue in result.plan.issues)
 
 
 if __name__ == "__main__":

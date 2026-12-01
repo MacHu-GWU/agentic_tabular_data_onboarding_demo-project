@@ -58,6 +58,7 @@ class OnboardingResult(BaseModel):
     quarantine_df: pl.DataFrame | None  # _row_no + 全部原始列 + _reason (如 "quantity: parse_failure", 多个原因用 "; " 连接)
     findings: list[Finding]
     context: MappingContext | None      # agent 看到的 Mapping Context, 由 onboard 填入, 用于报告和审计
+    agent_run: AgentRun | None          # agent 的轮数, token, 耗时, 工具调用, 由 onboard 填入 (见 06)
 
     def render_report(self) -> str: ...  # Markdown: status, 映射表, issues, findings 摘要
 ```

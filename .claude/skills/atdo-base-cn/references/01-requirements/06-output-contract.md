@@ -34,5 +34,6 @@
 
 ## 给人看的报告
 
-- Onboarding Result 能渲染成一份 Markdown 报告: status, 映射表, issues, findings 摘要.
-- needs_review 时, 人看完报告就能知道该改源文件的哪里, 改完重新上传即可.
+- Onboarding Result 能渲染成一份 Markdown 报告, 开头按 status 不同: needs_review 先列要人决定的问题, partial 先列被隔离的内容.
+- needs_review 时, 每个问题都带上从数据里算出来的证据 (相关列的证据, 列之间的比较, 能说明问题的原始行), 人不用打开源文件就能做决定, 也知道该改源文件的哪里. 证据由代码计算, 不由 agent 书写.
+- 结果里记录这次 agent 运行的成本: 轮数, token 数, 耗时, 每个工具的调用次数. 它不属于 Mapping Plan.

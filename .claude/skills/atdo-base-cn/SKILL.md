@@ -31,11 +31,11 @@ atdo 是 Agentic Tabular Data Onboarding 的缩写. 本 repo (`agentic_tabular_d
 - `03-field-spec.md`: `Policy`, `FieldSpec` 每个属性的含义和使用方, Field Def Enum, 自检规则, 列名归一化.
 - `04-raw-table-and-workspace.md`: 全字符串读表, 只读 SQLite 工作区.
 - `05-candidate-ranking.md`: 证据, 名字等级, 过滤排序, Column Profile, `MappingContext`.
-- `06-mapping-agent.md`: 依赖注入, 探索工具, 系统提示词, `MappingPlan`.
+- `06-mapping-agent.md`: 依赖注入和 agent 工厂, 探索工具, 提示词模板及其变量, agent 输出与 `MappingPlan`.
 - `07-plan-validation.md`: 对 agent 输出的确定性校验.
 - `08-executor-and-result.md`: 执行顺序, status 判定, `Finding`, `OnboardingResult`.
 - `09-decisions.md`: 决策记录, 第一版不做的事. 改设计前先读.
-- `10-report.md`: 可选的 Markdown 报告: Jinja2 模板, 报告结构, 表格抽样, 输出路径参数化.
+- `10-report.md`: Markdown 报告: 字段 × 源列证据矩阵, 报告结构, 表格抽样, 输出路径参数化.
 
 ### `references/03-test-use-case/`: demo 和测试共用的模拟业务
 
@@ -51,6 +51,7 @@ atdo 是 Agentic Tabular Data Onboarding 的缩写. 本 repo (`agentic_tabular_d
 
 - 核心代码放在 `agentic_tabular_data_onboarding_demo/core/`, 文件按 `m01_xxx.py`, `m02_xxx.py` ... 编号, 编号体现依赖顺序: 后面的模块只能依赖前面的模块. `core/` 不依赖本包 `core/` 以外的模块.
 - 数据模型统一用 Pydantic. Strands Agents 的 model 由调用方注入.
+- 字段文档: 会被 LLM 读到的 Pydantic model (agent 的输入 JSON, 结构化输出) 用 `Field(description=...)` 和 class docstring, 它们会被生成进提示词; 其他 model 用行尾 `#:` 注释. 规则见 `pywf-oss-base` 的 `09-code-style.md` 第 7 节.
 - 测试用的 use case 和 3-5 个 mock TSV 文件全部由 AI 生成, 字段尽可能少, 每个文件模拟一类脏数据.
 - 除 `.claude/skills/atdo-*-cn/` 下的 skill 文件用中文外, 代码, 注释, docstring, 文档, `pyproject.toml` 一律用英文.
 - 通用的代码风格, 测试, 文档约定来自 `pywf-oss-base` skill, 本系列不重复.

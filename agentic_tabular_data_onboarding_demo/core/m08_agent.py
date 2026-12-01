@@ -7,18 +7,30 @@ explores the source file with read-only tools, and returns a Mapping Plan.
 The model is injected by the caller, so this module names no model or cloud
 provider. The tools are methods of :class:`OnboardingSession`, which owns the
 workspace and the schema; they can be tested without any model.
+
+The system prompt and the user message are Jinja2 templates (Markdown files in
+``templates/``). :class:`AgentConfig` holds the variables that change them, and
+both templates can be replaced, as can the tool set be extended, through the
+factory :func:`build_agent`. This module also holds the small template helpers
+the report module reuses.
 """
 
 from __future__ import annotations
 
 import typing as T
+import re
 import enum
+import inspect
+from pathlib import Path
+
+import jinja2
 
 from pydantic import BaseModel
 from pydantic import Field
 from pydantic import field_validator
 from strands import Agent
 from strands import tool
+from strands.types.exceptions import MaxTokensReachedException
 
 from .m02_field_spec import iter_field_specs
 from .m03_read_table import ROW_NO_COLUMN
@@ -29,9 +41,14 @@ from .m04_workspace import Workspace
 from .m05_candidates import RankingConfig
 from .m05_candidates import MappingContext
 from .m05_candidates import compute_evidence
+from .m05_candidates import compare_columns
 from .m06_mapping_plan import ColumnMapping
 from .m06_mapping_plan import MappingIssue
 from .m06_mapping_plan import MappingPlan
+from .m06_mapping_plan import ValidationConfig
+from .m06_mapping_plan import ToolUsage
+from .m06_mapping_plan import AgentRun
+from .m06_mapping_plan import MappingOutcome
 
 if T.TYPE_CHECKING:  # pragma: no cover
     from strands.agent.agent_result import AgentResult
@@ -41,80 +58,100 @@ if T.TYPE_CHECKING:  # pragma: no cover
 DEFAULT_MAX_TURNS = 30
 #: Largest number of values :meth:`OnboardingSession.get_column_values` returns.
 MAX_COLUMN_VALUES = 100
-#: Example rows kept per outcome by :meth:`OnboardingSession.compare_columns`.
-MAX_COMPARE_EXAMPLES = 3
-#: Parser kinds whose values have a meaningful order.
-ORDERED_KINDS = ("int", "float", "date", "datetime")
 
-#: The fixed part of the system prompt: how to work, independent of any business.
-METHOD_PROMPT = f"""\
-You map the columns of a user-uploaded table onto a fixed target schema.
+#: Folder of the templates shipped with the framework.
+TEMPLATES_DIR = Path(__file__).absolute().parent / "templates"
+#: Default system prompt template.
+DEFAULT_SYSTEM_PROMPT_TEMPLATE = TEMPLATES_DIR / "system_prompt.md.jinja"
+#: Default user message template.
+DEFAULT_USER_PROMPT_TEMPLATE = TEMPLATES_DIR / "user_prompt.md.jinja"
 
-## Your task
 
-For every target field, decide which source column holds it, or explain why you
-cannot decide. You never change data; deterministic code parses and validates it
-later using your decisions. Your final answer is an AgentAnswer: one decision
-per target field.
+def tidy_markdown(text: str) -> str:
+    """
+    Collapse runs of blank lines into one and end with exactly one newline, so
+    templates can stay readable without fighting Jinja2 whitespace control.
+    """
+    return re.sub(r"\n{3,}", "\n\n", text).strip("\n") + "\n"
 
-## What you receive
 
-- The target fields, described below.
-- A Mapping Context (JSON) in the user message:
-  - `fields`: for each target field, candidate source columns ranked by
-    deterministic code. Evidence per candidate: `name_tier` (1 exact name,
-    2 keyword in the name, 3 similar name, 4 no name match), `parse_rate` (share
-    of non-empty values the field's parser accepts), `null_rate`,
-    `distinct_rate` (only for distinct fields), and `failed_examples`.
-    Columns whose values mostly fail to parse are already left out, so an empty
-    candidate list means no column fits.
-  - `columns`: a profile of every source column with sample values.
-- Read-only tools to look further: `run_sql` on table `{TABLE_NAME}` (columns are
-  the source column names, plus `{ROW_NO_COLUMN}`; quote names with double quotes),
-  `get_column_values`, `probe_field`, and `compare_columns`.
+def render_template(
+    template_path: str | Path,
+    filters: dict[str, T.Callable[..., T.Any]] | None = None,
+    **variables: T.Any,
+) -> str:
+    """
+    Render a Jinja2 Markdown template file, then :func:`tidy_markdown` it.
+    Undefined variables raise an error instead of rendering as empty.
+    """
+    template_path = Path(template_path)
+    env = jinja2.Environment(
+        loader=jinja2.FileSystemLoader(str(template_path.parent)),
+        trim_blocks=True,
+        lstrip_blocks=True,
+        keep_trailing_newline=True,
+        undefined=jinja2.StrictUndefined,
+        autoescape=False,
+    )
+    if filters:
+        env.filters.update(filters)
+    text = env.get_template(template_path.name).render(**variables)
+    return tidy_markdown(text)
 
-## How to decide
 
-1. A column name is only a hint. The values confirm: a good candidate has a high
-   parse rate and sample values that fit the field's description.
-2. One source column feeds at most one field. Decide all fields together: when
-   two fields want the same column, give it to the better fit and look again for
-   the other field.
-3. Use the tools when the context is not enough, for example to check which
-   numeric column is a total and which a price.
-4. Any statement about how two columns relate (one is earlier, larger, or equal
-   to the other) must come from `compare_columns`, quoted with its counts. Never
-   infer it from a few samples. If the counts are mixed, for example one column
-   is earlier in some rows and later in others, order cannot tell the columns
-   apart.
-5. When the evidence does not single out one column, do not guess: report an
-   issue. A silent wrong mapping is far worse than asking a human.
-6. Never invent values, columns, or evidence. Use exact source column names.
+def docstring_paragraph(obj: T.Any) -> str:
+    """
+    The docstring of a class or function as one paragraph.
+    """
+    return " ".join(inspect.cleandoc(obj.__doc__ or "").split())
 
-## Confidence
 
-- 0.9 or more: name and values agree, no plausible alternative.
-- 0.7 to 0.9: a good fit with a minor doubt; say the doubt in the rationale.
-- Below 0.7: you are not sure. Report an issue instead of a mapping.
+def _nested_model(annotation: T.Any) -> type[BaseModel] | None:
+    """
+    The pydantic model inside a field annotation such as ``X``, ``list[X]``,
+    ``X | None``, or ``dict[str, list[X]]``, if any.
+    """
+    if inspect.isclass(annotation) and issubclass(annotation, BaseModel):
+        return annotation
+    for arg in T.get_args(annotation):
+        nested = _nested_model(arg)
+        if nested is not None:
+            return nested
+    return None
 
-## Your answer
 
-`decisions` holds exactly one decision per target field. Always give a list,
-never null. In each decision:
+def describe_model(model: type[BaseModel], depth: int = 0) -> str:
+    """
+    A nested Markdown list of a model's fields and their descriptions,
+    recursing into nested models. This is how a model an LLM reads explains
+    itself in a prompt: the field descriptions are the single source of truth.
+    """
+    indent = "  " * depth
+    lines = []
+    for name, info in model.model_fields.items():
+        lines.append(f"{indent}- `{name}`: {info.description}")
+        nested = _nested_model(info.annotation)
+        if nested is not None:
+            lines.append(f"{indent}  Each one has:")
+            lines.append(describe_model(nested, depth + 1))
+    return "\n".join(lines)
 
-- You found the column: `source_column` is its exact name, `issue_kind` is "none".
-- An optional field with no matching column: `source_column` null, `issue_kind`
-  "none".
-- A required field with no matching column: `source_column` null, `issue_kind`
-  "no_candidate".
-- Several columns fit and you cannot tell them apart: `issue_kind` "ambiguous",
-  with those columns in `issue_candidates`.
-- The right column exists but its values are badly wrong: "bad_values".
-- The identifier column has repeated values: "duplicate_identifier".
-- `rationale` cites the evidence (name tier, parse rate, tool counts); for an
-  issue, it says for a human reader why you could not decide.
-- `suggestion`, for an issue: what the data provider should change in the file.
-"""
+
+class AgentConfig(BaseModel):
+    """
+    Settings of the Mapping Agent that are not about the data: how long it may
+    run, business notes for its prompt, and which prompt templates to use.
+    Rules shared with plan validation (review threshold, column reuse) live in
+    :class:`ValidationConfig`, so the agent and the validator never disagree.
+    """
+
+    # fmt: off
+    max_turns: int = Field(default=DEFAULT_MAX_TURNS, ge=1)  #: Most model turns before the agent must answer.
+    cross_field_notes: list[str] = Field(default_factory=list)  #: Facts relating fields, such as "order_date is never later than ship_date".
+    extra_instructions: list[str] = Field(default_factory=list)  #: Anything else the agent must follow, in plain language.
+    system_prompt_template: Path | None = Field(default=None)  #: Replaces the default system prompt template.
+    user_prompt_template: Path | None = Field(default=None)  #: Replaces the default user message template.
+    # fmt: on
 
 
 #: An issue the agent can raise; "none" means the field is decided.
@@ -136,13 +173,13 @@ class FieldDecision(BaseModel):
     """
 
     # fmt: off
-    field_name: str = Field(description="The target field.")  #: The target field.
-    source_column: str | None = Field(default=None, description="Exact source column name, or null.")  #: The chosen source column, or None.
-    confidence: float = Field(ge=0.0, le=1.0, description="0 to 1.")  #: How sure the agent is.
-    rationale: str = Field(description="The evidence; for an issue, why a human must decide.")  #: Evidence or reason.
-    issue_kind: DecisionIssueKind = Field(default="none", description="'none' when decided, otherwise the kind of issue.")  #: "none", or the kind of issue.
-    issue_candidates: list[str] = Field(default_factory=list, description="Source columns involved in the issue.")  #: Columns involved in the issue.
-    suggestion: str = Field(default="", description="For an issue: what the data provider should change.")  #: Advice for the data provider.
+    field_name: str = Field(description="The target field.")
+    source_column: str | None = Field(default=None, description="Exact source column name, or null.")
+    confidence: float = Field(ge=0.0, le=1.0, description="How sure you are, 0 to 1.")
+    rationale: str = Field(description="The evidence: name tier, parse rate, tool counts. For an issue, why a human must decide.")
+    issue_kind: DecisionIssueKind = Field(default="none", description="none when the field is decided, otherwise the kind of issue.")
+    issue_candidates: list[str] = Field(default_factory=list, description="Source columns involved in the issue.")
+    suggestion: str = Field(default="", description="For an issue: what the data provider should change in the file.")
     # fmt: on
 
     _lists = field_validator("issue_candidates", mode="before")(_none_to_list)
@@ -154,7 +191,7 @@ class AgentAnswer(BaseModel):
     """
 
     # fmt: off
-    decisions: list[FieldDecision] = Field(default_factory=list, description="Exactly one decision per target field.")  #: One per target field.
+    decisions: list[FieldDecision] = Field(default_factory=list, description="Exactly one decision per target field. Always a list, never null.")
     # fmt: on
 
     _lists = field_validator("decisions", mode="before")(_none_to_list)
@@ -203,25 +240,67 @@ def plan_from_answer(
     return MappingPlan(mappings=mappings, issues=issues)
 
 
-def build_system_prompt(field_def_enum: type[enum.Enum]) -> str:
+def tool_summary(agent_tool: T.Any) -> dict[str, str]:
     """
-    The system prompt: :data:`METHOD_PROMPT` plus every field rendered for the agent.
+    Name and one-paragraph description of a Strands tool, from its docstring.
     """
-    sections = [METHOD_PROMPT, "## Target fields", ""]
-    for spec in iter_field_specs(field_def_enum):
-        sections.append(spec.render_for_agent())
-        sections.append("")
-    return "\n".join(sections)
+    description = agent_tool.tool_spec.get("description", "")
+    first_paragraph = description.strip().split("\n\n")[0]
+    return {
+        "name": agent_tool.tool_name,
+        "description": " ".join(first_paragraph.split()),
+    }
 
 
-def build_user_prompt(context: MappingContext) -> str:
+def build_system_prompt(
+    field_def_enum: type[enum.Enum],
+    tools: list[T.Any],
+    agent_config: AgentConfig | None = None,
+    validation_config: ValidationConfig | None = None,
+    ranking_config: RankingConfig | None = None,
+) -> str:
     """
-    The user message: the Mapping Context as JSON, then the request.
+    Render the system prompt: how to work, the tools, the rules set by the
+    configs, and every target field.
+
+    :param tools: the Strands tools the agent will have; listed in the prompt.
     """
-    return (
-        "Mapping Context:\n"
-        f"{context.model_dump_json(indent=2)}\n\n"
-        "Decide every target field for this file."
+    if agent_config is None:
+        agent_config = AgentConfig()
+    if validation_config is None:
+        validation_config = ValidationConfig()
+    if ranking_config is None:
+        ranking_config = RankingConfig()
+    template_path = (
+        agent_config.system_prompt_template or DEFAULT_SYSTEM_PROMPT_TEMPLATE
+    )
+    return render_template(
+        template_path,
+        specs=list(iter_field_specs(field_def_enum)),
+        tools=[tool_summary(agent_tool) for agent_tool in tools],
+        table_name=TABLE_NAME,
+        row_no_column=ROW_NO_COLUMN,
+        max_candidates=ranking_config.max_candidates,
+        context_doc=docstring_paragraph(MappingContext),
+        context_fields=describe_model(MappingContext),
+        review_threshold=validation_config.review_threshold,
+        allow_column_reuse=validation_config.allow_column_reuse,
+        cross_field_notes=agent_config.cross_field_notes,
+        extra_instructions=agent_config.extra_instructions,
+    )
+
+
+def build_user_prompt(
+    context: MappingContext, agent_config: AgentConfig | None = None
+) -> str:
+    """
+    Render the user message: the Mapping Context as JSON, then the request.
+    """
+    if agent_config is None:
+        agent_config = AgentConfig()
+    template_path = agent_config.user_prompt_template or DEFAULT_USER_PROMPT_TEMPLATE
+    return render_template(
+        template_path, context_json=context.model_dump_json(indent=2)
     )
 
 
@@ -354,49 +433,10 @@ class OnboardingSession:
             unknown = self._unknown(column, field_name)
             if unknown is not None:
                 return unknown
-        spec = self.specs[field_name]
-        ordered = spec.parser.kind in ORDERED_KINDS
-        outcomes = ["a_less_than_b", "a_equal_b", "a_greater_than_b"]
-        if not ordered:
-            outcomes = ["a_equal_b", "a_differs_from_b"]
-        counts = {outcome: 0 for outcome in outcomes}
-        examples: dict[str, list[dict[str, T.Any]]] = {
-            outcome: [] for outcome in outcomes
-        }
-        not_comparable = 0
-        row_nos = self.raw_table.df[ROW_NO_COLUMN].to_list()
-        values_a = self.raw_table.df[column_a].to_list()
-        values_b = self.raw_table.df[column_b].to_list()
-        for row_no, raw_a, raw_b in zip(row_nos, values_a, values_b):
-            result_a = spec.parser.parse(raw_a)
-            result_b = spec.parser.parse(raw_b)
-            if (
-                not (result_a.ok and result_b.ok)
-                or result_a.is_null
-                or result_b.is_null
-            ):
-                not_comparable += 1
-                continue
-            if result_a.value == result_b.value:
-                outcome = "a_equal_b"
-            elif not ordered:
-                outcome = "a_differs_from_b"
-            elif result_a.value < result_b.value:
-                outcome = "a_less_than_b"
-            else:
-                outcome = "a_greater_than_b"
-            counts[outcome] += 1
-            if len(examples[outcome]) < MAX_COMPARE_EXAMPLES:
-                examples[outcome].append({"row_no": row_no, "a": raw_a, "b": raw_b})
-        return {
-            "column_a": column_a,
-            "column_b": column_b,
-            "field_name": field_name,
-            "compared_rows": sum(counts.values()),
-            "not_comparable": not_comparable,
-            "counts": counts,
-            "examples": examples,
-        }
+        comparison = compare_columns(
+            self.specs[field_name], self.raw_table, column_a, column_b
+        )
+        return comparison.model_dump()
 
     def tools(self) -> list[T.Any]:
         """
@@ -431,16 +471,32 @@ def build_agent(
     session: OnboardingSession,
     field_def_enum: type[enum.Enum],
     model: Model | str,
+    agent_config: AgentConfig | None = None,
+    validation_config: ValidationConfig | None = None,
+    extra_tools: list[T.Any] | None = None,
 ) -> Agent:
     """
-    Build the mapping agent. Building it calls no model.
+    The factory of the Mapping Agent. Building it calls no model.
 
     :param model: a Strands model object or model ID, chosen by the caller.
+    :param agent_config: prompt variables and templates.
+    :param validation_config: the rules the plan is validated against; the
+        prompt states the same rules.
+    :param extra_tools: Strands tools added to the session's tools, for
+        example a business-specific check. They appear in the prompt too.
     """
+    tools = session.tools() + list(extra_tools or [])
+    system_prompt = build_system_prompt(
+        field_def_enum,
+        tools,
+        agent_config=agent_config,
+        validation_config=validation_config,
+        ranking_config=session.ranking_config,
+    )
     return Agent(
         model=model,
-        system_prompt=build_system_prompt(field_def_enum),
-        tools=session.tools(),
+        system_prompt=system_prompt,
+        tools=tools,
         callback_handler=None,
     )
 
@@ -458,23 +514,83 @@ def plan_from_result(
     return plan_from_answer(answer, field_def_enum)
 
 
+def agent_run_from_metrics(
+    metrics: T.Any,
+    model_id: str | None = None,
+    stop_reason: str = "",
+    error: str | None = None,
+) -> AgentRun:
+    """
+    Summarize Strands event loop metrics (``AgentResult.metrics`` or
+    ``Agent.event_loop_metrics``) as an :class:`AgentRun`.
+    """
+    usage = metrics.accumulated_usage or {}
+    tools = [
+        ToolUsage(
+            name=name,
+            calls=tool_metrics.call_count,
+            errors=tool_metrics.error_count,
+            seconds=tool_metrics.total_time,
+        )
+        for name, tool_metrics in metrics.tool_metrics.items()
+    ]
+    return AgentRun(
+        model_id=model_id,
+        stop_reason=stop_reason,
+        turns=metrics.cycle_count,
+        input_tokens=usage.get("inputTokens", 0),
+        output_tokens=usage.get("outputTokens", 0),
+        total_tokens=usage.get("totalTokens", 0),
+        seconds=sum(metrics.cycle_durations),
+        tools=tools,
+        error=error,
+    )
+
+
+def model_id_of(model: T.Any) -> str | None:
+    """
+    The model ID of a Strands model object or a model ID string, when known.
+    """
+    if isinstance(model, str):
+        return model
+    config = getattr(model, "config", None)
+    if isinstance(config, dict):
+        return config.get("model_id")
+    return None
+
+
 def run_mapping_agent(
     session: OnboardingSession,
     context: MappingContext,
     field_def_enum: type[enum.Enum],
     model: Model | str,
-    max_turns: int = DEFAULT_MAX_TURNS,
-) -> MappingPlan:  # pragma: no cover (calls the model; covered by tests_int)
+    agent_config: AgentConfig | None = None,
+    validation_config: ValidationConfig | None = None,
+    extra_tools: list[T.Any] | None = None,
+) -> MappingOutcome:  # pragma: no cover (calls the model; covered by tests_int)
     """
-    Ask the agent for a Mapping Plan.
-
-    :param model: a Strands model object or model ID, chosen by the caller.
-    :param max_turns: most model turns before the agent must stop.
+    Ask the agent for a Mapping Plan, and report the run's cost. Parameters as
+    in :func:`build_agent`.
     """
-    agent = build_agent(session, field_def_enum, model)
-    result = agent(
-        build_user_prompt(context),
-        structured_output_model=AgentAnswer,
-        limits={"turns": max_turns},
+    if agent_config is None:
+        agent_config = AgentConfig()
+    agent = build_agent(
+        session, field_def_enum, model, agent_config, validation_config, extra_tools
     )
-    return plan_from_result(result, field_def_enum)
+    model_id = model_id_of(model)
+    try:
+        result = agent(
+            build_user_prompt(context, agent_config),
+            structured_output_model=AgentAnswer,
+            limits={"turns": agent_config.max_turns},
+        )
+    except MaxTokensReachedException:
+        # The model wrote past its output limit instead of answering; treat it
+        # like any run without an answer.
+        reason = "the model reached its output token limit"
+        run = agent_run_from_metrics(
+            agent.event_loop_metrics, model_id, "max_tokens", reason
+        )
+        return MappingOutcome(plan=no_plan_returned(reason), agent_run=run)
+    run = agent_run_from_metrics(result.metrics, model_id, str(result.stop_reason))
+    return MappingOutcome(plan=plan_from_result(result, field_def_enum), agent_run=run)

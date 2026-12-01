@@ -40,6 +40,12 @@ def model() -> BedrockModel:
 
 def summarize(case: GoldenCase, result: OnboardingResult) -> str:
     lines = [f"== {case.filename}: {result.status} (expected {case.expected_status})"]
+    run = result.agent_run
+    if run is not None:
+        lines.append(
+            f"   agent: {run.turns} turns, {run.tool_calls} tool calls, "
+            f"{run.input_tokens}/{run.output_tokens} tokens in/out, {run.seconds:.1f} s, stop {run.stop_reason}"
+        )
     for mapping in result.plan.mappings:
         lines.append(
             f"  {mapping.field_name:11} <- {mapping.source_column!r:20} {mapping.confidence:.2f}  {mapping.rationale}"

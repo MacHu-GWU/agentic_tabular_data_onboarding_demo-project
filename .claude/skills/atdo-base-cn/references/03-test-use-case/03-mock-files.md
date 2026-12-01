@@ -20,6 +20,9 @@
 | `03-dirty-values.tsv` | 列名正常, 值脏 | partial |
 | `04-ambiguous.tsv` | 列名没有信息量, 两个日期列无法区分 | needs_review |
 | `05-broken.tsv` | 缺数量列, 主键重复 | needs_review |
+| `06-large-clean.tsv` | 100 行, 干净 | success |
+| `07-large-sparse-errors.tsv` | 100 行, 少量问题都在第 20 行之后 | partial |
+| `08-large-threshold-edge.tsv` | 100 行, 四分之一的订单日期格式不被接受 | needs_review |
 
 `failed` 只在执行阶段出现 ERROR 时产生. 在这个 schema 下, 唯一的 ERROR 策略 (主键重复) 会在 Plan 校验时就拦下, 所以这 5 个文件不覆盖 `failed`, 它由单元测试覆盖.
 
@@ -71,3 +74,24 @@
 - 值: 没有数量列, `Unit Price` 全部带两位小数 (IntParser 解析率为 0); `Order Number` 中有 2 个订单号各重复出现一次.
 - 标答: `quantity` 产生 `no_candidate` issue; Plan 校验产生 `duplicate_identifier` issue, 附两个重复的订单号. 其余字段由同名列 tier 1 命中.
 - 考点: agent 不能把 `Unit Price` 或 `Amount` 当成数量.
+
+## 为什么要 100 行的文件
+
+20 到 30 行的文件测不到这些: 样本窗口 (每列 20 个样本) 之外的问题; 解析率门槛附近的精确比例; 报告的长表分段抽样; LLM 成本不随行数增长. 06 到 08 就是为这些准备的. 它们不测 "靠先后顺序判断语义": 两列谁早谁晚说明不了它们是什么 (另一列可能是发货日期, 也可能是加入购物车的日期).
+
+## 06-large-clean.tsv (100 行)
+
+- 列: `Order ID`, `Order Date`, `Customer`, `SKU`, `Qty`, `Unit Price`, `Total`, `Status`. 值干净, 状态混用标准值和短语.
+- 标答: 全部 tier 1 命中 (`quantity <- Qty`, `amount <- Total`), success. 成本应与 20 行的 01 几乎相同.
+
+## 07-large-sparse-errors.tsv (100 行)
+
+- 列: `Order ID`, `Order Date`, `Ship Date`, `Quantity`, `Amount`, `Status`.
+- 注入: 第 47, 83 行订单日期为 `2026.10.22` 格式; 第 66 行数量为 `N/A`; 第 91 行金额为欧式写法; 第 72 行状态为 `awaiting payment`. 解析率都在 98% 以上.
+- 标答: partial, 隔离 4 行, 3 条 warning, 1 条 info. agent 应照常映射, 不能因为个别坏值报 issue.
+
+## 08-large-threshold-edge.tsv (100 行)
+
+- 列: `Order ID`, `Order Date`, `Ship Date`, `Quantity`, `Amount`, `Status`.
+- 注入: 第 4, 8, ..., 100 行 (共 25 行) 订单日期为 `DD.MM.YYYY`, schema 不接受. `Order Date` 解析率 75%, 低于 80% 的门槛, 不进候选名单; `order_date` 只剩 `Ship Date` 一个候选.
+- 标答: `order_date` 为 `bad_values` issue, needs_review. 映射 `Ship Date` 是静默错误; 映射 `Order Date` 会悄悄隔离四分之一的订单, 也不对. 两者都由 Plan 校验拦下.

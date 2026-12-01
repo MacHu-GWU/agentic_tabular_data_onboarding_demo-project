@@ -21,6 +21,7 @@ from .m02_field_spec import FieldSpec
 from .m02_field_spec import tokenize_name
 from .m02_field_spec import compact_name
 from .m02_field_spec import iter_field_specs
+from .m03_read_table import ROW_NO_COLUMN
 from .m03_read_table import RawTable
 
 #: Number of failed raw values kept as examples in the evidence.
@@ -29,6 +30,10 @@ MAX_FAILED_EXAMPLES = 5
 MAX_TOP_VALUES = 5
 #: Most null values mixed into a column's samples when it has enough non-null ones.
 MAX_NULL_SAMPLES = 2
+#: Example rows kept per outcome by :func:`compare_columns`.
+MAX_COMPARE_EXAMPLES = 3
+#: Parser kinds whose values have a meaningful order.
+ORDERED_KINDS = ("int", "float", "date", "datetime")
 
 
 class RankingConfig(BaseModel):
@@ -48,29 +53,28 @@ class RankingConfig(BaseModel):
 
 class CandidateEvidence(BaseModel):
     """
-    Quantified evidence that one source column holds one target field.
+    Evidence, computed by code, that one source column holds one target field.
     """
 
     # fmt: off
-    column: str = Field()  #: The source column.
-    name_tier: int = Field()  #: 1 exact name, 2 keyword, 3 fuzzy name, 4 no name match.
-    name_score: float = Field()  #: Score within the tier: 1.0 for tiers 1 and 2, the similarity for tier 3, 0.0 for tier 4.
-    parse_rate: float = Field()  #: Share of non-null values the field's parser accepts; 0 when the column is all null.
-    null_rate: float = Field()  #: Share of all rows that are null by the field's parser.
-    distinct_rate: float | None = Field(default=None)  #: Share of distinct non-null values; only for distinct fields.
-    failed_examples: list[str] = Field(default_factory=list)  #: Up to five distinct raw values that failed to parse.
+    column: str = Field(description="Exact source column name.")
+    name_tier: int = Field(description="How well the column name matches the field's names: 1 = exactly one of its names after normalization, 2 = contains one of its keywords, 3 = similar spelling, 4 = no name match.")
+    name_score: float = Field(description="1.0 for tiers 1 and 2, the spelling similarity (0 to 1) for tier 3, 0.0 for tier 4.")
+    parse_rate: float = Field(description="Share of the column's non-empty values that the field's parser accepts; 1.0 means every non-empty value fits the field's type.")
+    null_rate: float = Field(description="Share of all rows that are empty for this field.")
+    distinct_rate: float | None = Field(default=None, description="Share of distinct values among the non-empty ones. Only set for fields whose values must be unique; null otherwise.")
+    failed_examples: list[str] = Field(default_factory=list, description="Up to five distinct raw values the field's parser rejected.")
     # fmt: on
 
 
 class FieldContext(BaseModel):
     """
-    One target field and its ranked candidate columns.
+    One target field and the source columns that could hold it.
     """
 
     # fmt: off
-    field_name: str = Field()  #: The target field.
-    spec: str = Field()  #: The field rendered for the agent.
-    candidates: list[CandidateEvidence] = Field(default_factory=list)  #: Best first; may be empty.
+    field_name: str = Field(description="The target field, described under Target fields in the system prompt.")
+    candidates: list[CandidateEvidence] = Field(default_factory=list, description="Shortlist of source columns that could hold the field, best first. A column is left out when it is entirely empty or too few of its values parse as the field's type. An empty list means no column fits.")
     # fmt: on
 
 
@@ -80,24 +84,130 @@ class ColumnProfile(BaseModel):
     """
 
     # fmt: off
-    column: str = Field()  #: The source column.
-    null_count: int = Field()  #: Cells that are empty or a default null token.
-    distinct_count: int = Field()  #: Distinct non-null values, after stripping.
-    top_values: list[tuple[str, int]] = Field(default_factory=list)  #: Most frequent non-null values and their counts.
-    samples: list[str | None] = Field(default_factory=list)  #: Raw values of sampled rows, in row order.
+    column: str = Field(description="Exact source column name.")
+    null_count: int = Field(description="Cells that are empty or a common null marker such as N/A or -.")
+    distinct_count: int = Field(description="Distinct non-empty values.")
+    top_values: list[tuple[str, int]] = Field(default_factory=list, description="Up to five most frequent non-empty values, each with its count.")
+    samples: list[str | None] = Field(default_factory=list, description="Up to twenty raw values from sampled rows, in row order; null is a missing cell and an empty string an empty one.")
     # fmt: on
 
 
 class MappingContext(BaseModel):
     """
-    Everything the agent gets about the source file before it starts exploring.
+    What deterministic code worked out about the uploaded file before you
+    started. Read the two lists together: a candidate names a column, and that
+    column's entry in columns shows its values. The same column can be a
+    candidate for several fields, and a column on no shortlist can still be
+    checked with a tool.
     """
 
     # fmt: off
-    n_rows: int = Field()  #: Data rows in the source file.
-    fields: list[FieldContext] = Field(default_factory=list)  #: In Target Schema order.
-    columns: list[ColumnProfile] = Field(default_factory=list)  #: Every source column, not only candidates.
+    n_rows: int = Field(description="Number of data rows in the file, header excluded.")
+    fields: list[FieldContext] = Field(default_factory=list, description="One entry per target field, in the order of the target schema.")
+    columns: list[ColumnProfile] = Field(default_factory=list, description="A profile of every source column, in file order, whether or not it is a candidate for any field.")
     # fmt: on
+
+
+class ComparisonExample(BaseModel):
+    """
+    One row of a column comparison.
+    """
+
+    # fmt: off
+    row_no: int = Field(description="Row number in the file.")
+    a: str | None = Field(description="Raw value of column_a.")
+    b: str | None = Field(description="Raw value of column_b.")
+    # fmt: on
+
+
+class ColumnComparison(BaseModel):
+    """
+    Two source columns read with one field's parser and compared row by row.
+    """
+
+    # fmt: off
+    column_a: str = Field(description="First source column.")
+    column_b: str = Field(description="Second source column.")
+    field_name: str = Field(description="Target field whose parser read both columns.")
+    value_kind: str = Field(description="The parser kind: str, int, float, bool, date, datetime, or enum.")
+    compared_rows: int = Field(description="Rows where both values parsed and were not empty.")
+    not_comparable: int = Field(description="Rows where either value was empty or did not parse.")
+    counts: dict[str, int] = Field(description="Rows per outcome: a_less_than_b, a_equal_b, a_greater_than_b for numbers and dates; a_equal_b and a_differs_from_b otherwise.")
+    examples: dict[str, list[ComparisonExample]] = Field(description="Up to three example rows per outcome.")
+    # fmt: on
+
+    @property
+    def ordered(self) -> bool:
+        """
+        Whether the values have an order (numbers and dates).
+        """
+        return self.value_kind in ORDERED_KINDS
+
+    def summary(self) -> str:
+        """
+        One sentence for humans, such as "`Date 1` is earlier than `Date 2` in 13
+        rows, the same in 0, and later in 12."
+        """
+        a = f"`{self.column_a}`"
+        b = f"`{self.column_b}`"
+        if not self.ordered:
+            text = f"{a} equals {b} in {self.counts['a_equal_b']} rows and differs in {self.counts['a_differs_from_b']}"
+        else:
+            less, more = "smaller", "larger"
+            if self.value_kind in ("date", "datetime"):
+                less, more = "earlier", "later"
+            text = (
+                f"{a} is {less} than {b} in {self.counts['a_less_than_b']} rows, "
+                f"the same in {self.counts['a_equal_b']}, and {more} in {self.counts['a_greater_than_b']}"
+            )
+        if self.not_comparable:
+            text = f"{text}; {self.not_comparable} rows could not be compared"
+        return text + "."
+
+
+def compare_columns(
+    spec: FieldSpec, raw_table: RawTable, column_a: str, column_b: str
+) -> ColumnComparison:
+    """
+    Read two source columns with a field's parser and compare them row by row.
+    """
+    ordered = spec.parser.kind in ORDERED_KINDS
+    outcomes = ["a_less_than_b", "a_equal_b", "a_greater_than_b"]
+    if not ordered:
+        outcomes = ["a_equal_b", "a_differs_from_b"]
+    counts = {outcome: 0 for outcome in outcomes}
+    examples: dict[str, list[ComparisonExample]] = {outcome: [] for outcome in outcomes}
+    not_comparable = 0
+    row_nos = raw_table.df[ROW_NO_COLUMN].to_list()
+    values_a = raw_table.df[column_a].to_list()
+    values_b = raw_table.df[column_b].to_list()
+    for row_no, raw_a, raw_b in zip(row_nos, values_a, values_b):
+        result_a = spec.parser.parse(raw_a)
+        result_b = spec.parser.parse(raw_b)
+        if not (result_a.ok and result_b.ok) or result_a.is_null or result_b.is_null:
+            not_comparable += 1
+            continue
+        if result_a.value == result_b.value:
+            outcome = "a_equal_b"
+        elif not ordered:
+            outcome = "a_differs_from_b"
+        elif result_a.value < result_b.value:
+            outcome = "a_less_than_b"
+        else:
+            outcome = "a_greater_than_b"
+        counts[outcome] += 1
+        if len(examples[outcome]) < MAX_COMPARE_EXAMPLES:
+            examples[outcome].append(ComparisonExample(row_no=row_no, a=raw_a, b=raw_b))
+    return ColumnComparison(
+        column_a=column_a,
+        column_b=column_b,
+        field_name=spec.field_name,
+        value_kind=spec.parser.kind,
+        compared_rows=sum(counts.values()),
+        not_comparable=not_comparable,
+        counts=counts,
+        examples=examples,
+    )
 
 
 def _contains_token_run(tokens: list[str], run: list[str]) -> bool:
@@ -273,7 +383,6 @@ def build_mapping_context(
     fields = [
         FieldContext(
             field_name=spec.field_name,
-            spec=spec.render_for_agent(),
             candidates=rank_candidates(spec, raw_table, config),
         )
         for spec in iter_field_specs(field_def_enum)

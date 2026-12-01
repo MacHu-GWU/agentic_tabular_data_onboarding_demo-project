@@ -103,7 +103,7 @@ if T.TYPE_CHECKING:  # pragma: no cover
 ## 6. Docstrings and comments
 
 - **Every public module, class, function, and method has a docstring** of at least one line. The API docs list only names that have one.
-- **Constants and fields are documented with a `#:` comment:** above a constant, trailing on the same line for a field (section 7).
+- **Constants and fields are documented with a `#:` comment:** above a constant, trailing on the same line for a field (section 7). The exception is a field of a pydantic model an LLM reads, which uses `Field(description=...)` instead (section 7).
 - **Docstrings use reStructuredText fields:** `:param name:`, `:returns:`, `:raises ExcType:`.
 - **Keep docstrings thin:** say what the signature cannot (behavior, side effects, raised errors, non-obvious constraints).
 - Add a `>>>` example only when it shows something non-obvious, and keep it runnable.
@@ -131,6 +131,19 @@ class ClassName:
 - Fence the fields even when they fit today, so a long field added later does not reflow the block.
 - Only field definitions go inside the fence: no methods, no validators.
 - Document each field with a **trailing** `#:` comment, so it stays on one line and still appears in the API docs.
+- **Exception: pydantic models an LLM reads.** When a model's JSON schema or field descriptions reach an LLM (a structured output model, a tool argument, a payload the prompt explains), document each field with `Field(description=...)` and no `#:` comment, and describe the model in its class docstring. The description is then the single source of truth: the prompt is generated from it, so the code and the prompt cannot drift apart. Write it for the LLM reader. Any other model, dataclass, or attrs class keeps the `#:` comment.
+
+  ```python
+  class CandidateEvidence(BaseModel):
+      """
+      Evidence that one source column holds one target field.
+      """
+
+      # fmt: off
+      column: str = Field(description="Exact source column name.")
+      parse_rate: float = Field(description="Share of non-empty values the field's parser accepts.")
+      # fmt: on
+  ```
 - Other hand-aligned blocks (lookup tables, matrices, column-aligned test cases) are fenced the same way.
 
 ---

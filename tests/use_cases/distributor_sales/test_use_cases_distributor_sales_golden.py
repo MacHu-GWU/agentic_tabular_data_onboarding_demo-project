@@ -60,12 +60,28 @@ def test_ranking_on_mock_file(case: GoldenCase):
             assert candidates[field_name][0].column == source
     for field_name, columns in case.issue_fields.items():
         ranked = candidates[field_name]
+        if case.issue_kinds.get(field_name) == "bad_values":
+            # The right column's values fail too often, so it is not even shortlisted.
+            assert not set(columns) & {c.column for c in ranked}
+            continue
         # The columns tied at the best name tier are the ones the agent cannot tell apart.
         tied: list[str] = []
         if ranked:
             best_tier = ranked[0].name_tier
             tied = [c.column for c in ranked if c.name_tier == best_tier]
         assert sorted(tied) == sorted(columns)
+
+
+def test_threshold_edge_leaves_only_the_decoy():
+    """
+    In 08, a quarter of Order Date is in a rejected format, so only Ship Date is
+    shortlisted for order_date: mapping it would be a silent error.
+    """
+    context = build_mapping_context(
+        read_table(get_golden_case("08-large-threshold-edge.tsv").path), OrderFields
+    )
+    order_date = [f for f in context.fields if f.field_name == "order_date"][0]
+    assert [c.column for c in order_date.candidates] == ["Ship Date"]
 
 
 def test_renamed_columns_are_tier1():

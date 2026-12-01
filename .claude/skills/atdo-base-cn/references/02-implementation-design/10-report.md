@@ -1,6 +1,6 @@
-# 报告 (可选)
+# 报告
 
-把一次 onboarding 的 `OnboardingResult` 渲染成给人看的 Markdown 报告, 并把报告和 Normalized Table 写到参数化的路径. 这是框架的一部分, 与任何业务无关, 但是**可选**的: 核心流程 (读表到执行) 不依赖它.
+把一次 onboarding 的 `OnboardingResult` 渲染成给人看的 Markdown 报告, 并把报告和 Normalized Table 写到参数化的路径. 这是框架的一部分, 与任何业务无关. 核心流程 (读表到执行) 不调用它, 需要给人看时再调用.
 
 ```mermaid
 flowchart LR
@@ -12,23 +12,29 @@ flowchart LR
     paths --> tsv
 ```
 
-## 可选依赖
+## 模板
 
-- 用 Jinja2 渲染, 但 Jinja2 只在真正渲染报告时才导入. 没装 Jinja2 时, 框架其余部分照常工作, 只有调用渲染时报错, 并提示安装 `report` extra.
-- 模板随框架一起发布, 调用方也可以传入自己的模板. 报告里的 Markdown 表格也由模板里的宏生成, 不在代码里拼字符串.
+- 用 Jinja2 渲染 (和 agent 提示词共用同一套模板工具). 模板随框架一起发布, 调用方也可以传入自己的模板.
+- 报告里的 Markdown 表格由模板里的宏生成, 不在代码里拼字符串.
 
 ## 报告结构
 
-| 部分 | 内容 |
-| --- | --- |
-| 标题 | 源文件名, 路径, 模型 ID (给了才显示), status |
-| 1. Mapping Context | 每个字段的候选列表格, 全部源列的画像表格, 发给 agent 的完整 JSON |
-| 2. Mapping Plan | status, 映射表格, issues 表格, findings 表格, quarantine 行数 |
-| 3. Mapped Table | 抽样 (见下), 未产出时写明原因 |
-| 4. Normalized Table | 同上 |
+开头随 status 变化, 让人先看到最需要处理的东西:
+
+| 部分 | 出现条件 | 内容 |
+| --- | --- | --- |
+| 标题和一句话结论 | 总是 | 如 "1 question needs your decision", "24 of 30 rows were loaded; 6 were set aside"; 下面一张小表: 源文件, 模型, agent 运行摘要 |
+| What needs your decision | needs_review | 每个 issue 一节: 问题标题 (按类型), 说明, 证据表, 列比较的一句话结论, 原始行, 重复值, 给数据提供方的修改建议 |
+| What was set aside | partial | 隔离原因汇总表, 只记录未隔离的提示, 被隔离的原始行 |
+| Why it failed | failed | ERROR 级的 finding |
+| How the columns were mapped | 总是 | 映射表: 字段, 源列, 置信度, 依据 |
+| What code saw before the agent ran | 总是 | 字段 × 源列证据矩阵 (每格 `tier · parse rate`, 首选候选加粗, 不在名单里写 `—`), 以源列为中心的表 |
+| Result tables | 产出了结果表时 | Mapped Table 和 Normalized Table 的抽样 |
+| Agent run | 有 agent 运行时 | 模型, 停止原因, 轮数, token, 耗时, 每个工具的调用次数 |
+| Appendix: Mapping Context JSON | 有 Mapping Context 时 | 发给 agent 的完整 JSON, 默认折叠 |
 
 - 表格超过 3 段的行数 (默认每段 10 行) 时, 取开头, 中间, 结尾各一段, 段之间用一行 `...` 分隔; 否则全部显示.
-- 数据单元格中, null 显示为 `*null*`, 空字符串显示为 `*empty*`, 以区分两者; 其他单元格的空值留空. 所有单元格都转义 `|`, 去掉换行.
+- 百分比用 `pct` 过滤器显示. 数据单元格中, null 显示为 `*null*`, 空字符串显示为 `*empty*`, 以区分两者; 其他单元格的空值留空. 所有单元格都转义 `|`, 去掉换行.
 - 渲染后统一整理空行 (连续空行合并为一个, 结尾恰好一个换行), 让模板可以保持易读, 不必和 Jinja2 的空白控制较劲.
 
 ## 数据模型

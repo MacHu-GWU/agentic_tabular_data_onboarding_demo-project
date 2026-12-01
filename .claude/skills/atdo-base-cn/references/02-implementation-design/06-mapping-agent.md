@@ -20,7 +20,8 @@ sequenceDiagram
 
 - model 由调用方传入, agent 不写死模型 ID 和云厂商. 测试时可注入假 model.
 - 工具是一个 Session 对象的方法, Session 持有 Workspace, Raw Table 和 Field Def Enum. 用 Strands Agents 的 `@tool` 装饰方法, 实例化后把绑定方法交给 Agent. 不把资源放进 agent state, 也不继承 Agent 类.
-- 用 Strands Agents 的 structured output (`agent(prompt, structured_output_model=AgentAnswer)`) 让 agent 返回 `AgentAnswer`. agent 用完轮数仍未回答时, 生成一条 `other` issue, 结果停在 needs_review.
+- 用 Strands Agents 的 structured output (`agent(prompt, structured_output_model=AgentAnswer)`) 让 agent 返回 `AgentAnswer`. agent 用完轮数仍未回答, 或模型输出超出 token 上限时, 生成一条 `other` issue, 结果停在 needs_review, 不抛异常.
+- 有一个 agent 工厂函数, 参数是: Session, Field Def Enum, model, `AgentConfig`, `ValidationConfig`, 额外工具. 额外工具 (Strands tool) 追加在 Session 的工具之后, 也自动出现在提示词的工具列表里, 用来接入业务特有的检查.
 
 ## 工具
 
@@ -35,12 +36,46 @@ sequenceDiagram
 
 工具返回值小而结构化, 主动截断; 参数非法 (列名不存在等) 时返回错误信息而不是抛异常.
 
-## 系统提示词
+## 提示词
 
-由两部分拼成. 新增业务只需要写 Field Def Enum, 不改提示词.
+系统提示词和用户消息都是 Jinja2 模板 (Markdown 文件), 随框架发布, 调用方可以换成自己的模板. 写成文件而不是 Python 字符串, 是因为它们要随变量变化, 而且 Markdown 文件更容易读和改.
 
-- **通用工作法** (固定文本): 任务是给每个字段选一个源列或声明拿不准; 名字只是先验, 值证据才是确认; 一个源列只能用一次, 要整体分配; 证据不够时用工具查; 两列之间关系的任何说法 (谁早, 谁大, 是否相等) 都必须来自 `compare_columns` 并引用其计数, 计数混杂时说明顺序区分不了这两列; 不确定就写 issue, 不要猜; 置信度的含义 (>= 0.9 证据一致, 0.7 到 0.9 有小瑕疵, < 0.7 应写 issue); 不编造任何值.
-- **业务说明**: 每个字段的 `render_for_agent()` 拼接.
+**系统提示词** 依次包含:
+
+- 任务说明.
+- `What you receive`: **由 `MappingContext` model 自动生成**: class docstring 作为开头一段 (含两块数据怎么对照着读), 每个字段的 `description` 变成嵌套列表, 递归进入嵌套的 model. 改说明只改 model.
+- `Tools`: 由实际交给 agent 的工具自动生成 (名字 + docstring 第一段), 所以注入的额外工具也会出现.
+- `How to decide`: 名字是先验, 值是确认; 源列复用规则; 两列关系必须引用 `compare_columns` 的计数; 拿不准就写 issue; 不编造; 少量值解析失败是正常的, 由各字段的失败策略处理, 照常映射, 不报 issue.
+- `Facts about how fields relate` (有才出现): 跨字段的业务事实.
+- `Confidence`: 用 review threshold 划分档位.
+- `Your answer`: 怎么填 `AgentAnswer`.
+- `Additional instructions` (有才出现).
+- `Target fields`: 每个字段的 `render_for_agent()`, 字段覆盖了 review threshold 时一并写出.
+
+**模板变量** 来自三处, 让提示词和确定性代码说同一套规则:
+
+| 变量 | 来源 | 影响 |
+| --- | --- | --- |
+| `allow_column_reuse` | `ValidationConfig` | 规则 2: 一列只能用一次, 还是可以给多个字段. Plan 校验按同一个开关检查 |
+| `review_threshold` | `ValidationConfig` | Confidence 档位; Plan 校验按同一个阈值把低置信度映射转成 issue |
+| `max_candidates` | `RankingConfig` | 告诉 agent 候选名单最多几个 |
+| `cross_field_notes` | `AgentConfig` | 跨字段事实, 如 "order_date 不晚于 ship date" |
+| `extra_instructions` | `AgentConfig` | 任何额外要求 |
+| `tools` | 工厂函数收到的工具 | 工具列表 |
+| `specs` | Field Def Enum | 目标字段说明 |
+
+```python
+class AgentConfig(BaseModel):
+    max_turns: int = 30
+    cross_field_notes: list[str] = []
+    extra_instructions: list[str] = []
+    system_prompt_template: Path | None = None   # None 用默认模板
+    user_prompt_template: Path | None = None
+```
+
+**用户消息** 只有 Mapping Context 的 JSON 和一句请求. 字段说明只在系统提示词里出现一次, JSON 里不重复.
+
+新增业务只需要写 Field Def Enum, 需要时再给 `AgentConfig` 和 `ValidationConfig`, 不改模板.
 
 ## 输出模型
 
@@ -91,3 +126,26 @@ class MappingPlan(BaseModel):
 ```
 
 `invalid_plan` 只由 Plan 校验 (`07`) 产生, agent 不能用.
+
+## 运行统计
+
+agent 的运行成本单独记录, 不放进 Mapping Plan: Plan 说的是数据, 可以复用和审计; 运行成本只属于这一次运行.
+
+```python
+class AgentRun(BaseModel):
+    model_id: str | None
+    stop_reason: str           # end_turn, tool_use, limit_turns, max_tokens 等
+    turns: int
+    input_tokens: int
+    output_tokens: int
+    total_tokens: int
+    seconds: float
+    tools: list[ToolUsage]     # 每个工具: name, calls, errors, seconds
+    error: str | None          # 没有答案时的原因
+
+class MappingOutcome(BaseModel):   # 映射步骤的返回值
+    plan: MappingPlan
+    agent_run: AgentRun | None     # 替身步骤没有 agent, 为 None
+```
+
+数据来自 Strands 的 event loop metrics. 映射步骤也可以只返回 `MappingPlan`; 入口把 `agent_run` 挂到 `OnboardingResult` 上. 2026-11-30 实测: 不用工具时约 6.5k token 一轮; 探索 10 轮左右约 50k 到 90k token; 同样干净的文件, 20 行和 100 行的成本几乎相同.

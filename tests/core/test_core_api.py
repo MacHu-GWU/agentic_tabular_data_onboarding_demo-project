@@ -56,7 +56,12 @@ def test():
     _ = api.execute
     _ = api.needs_review_result
     _ = api.DEFAULT_MAX_TURNS
-    _ = api.METHOD_PROMPT
+    _ = api.TEMPLATES_DIR
+    _ = api.DEFAULT_SYSTEM_PROMPT_TEMPLATE
+    _ = api.DEFAULT_USER_PROMPT_TEMPLATE
+    _ = api.render_template
+    _ = api.AgentConfig
+    _ = api.tool_summary
     _ = api.build_system_prompt
     _ = api.build_user_prompt
     _ = api.OnboardingSession
@@ -82,6 +87,19 @@ def test():
     _ = api.tidy_markdown
     _ = api.render_report
     _ = api.write_report
+
+    _ = api.ComparisonExample
+    _ = api.ColumnComparison
+    _ = api.compare_columns
+    _ = api.IssueEvidence
+    _ = api.ToolUsage
+    _ = api.AgentRun
+    _ = api.MappingOutcome
+    _ = api.attach_issue_evidence
+    _ = api.docstring_paragraph
+    _ = api.describe_model
+    _ = api.agent_run_from_metrics
+    _ = api.model_id_of
 
 
 if __name__ == "__main__":

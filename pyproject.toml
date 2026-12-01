@@ -51,17 +51,13 @@ dependencies = [
     "polars>=2.2.0,<3.0.0", # raw and result tables
     "fastexcel>=0.21.0,<0.22.0", # Excel engine for polars, pre-1.0 so capped at the minor
     "strands-agents>=1.68.0,<2.0.0", # mapping agent
+    "jinja2>=3.1.6,<4.0.0", # prompt and report templates
 ]
 
 # --- Optional dependencies (extras) ---
 # Read: https://packaging.python.org/en/latest/guides/writing-pyproject-toml/#dependencies-optional-dependencies
 # Each one must support every Python version in ``requires-python``.
 [project.optional-dependencies]
-
-# optional Markdown report rendering of core.m10_report
-report = [
-    "jinja2>=3.1.6,<4.0.0", # report templates
-]
 
 # local development
 dev = [
@@ -74,7 +70,6 @@ test = [
     "pytest>=9.1.1,<10.0.0",
     "pytest-cov>=7.1.0,<8.0.0",
     "xlsxwriter>=3.3.5,<4.0.0", # writes .xlsx fixtures to test Excel reading
-    "jinja2>=3.1.6,<4.0.0", # tests of core.m10_report; same as the report extra
 ]
 
 # docs build
@@ -124,7 +119,7 @@ exclude = [
 # mock data files shipped with the demo use cases
 [tool.setuptools.package-data]
 agentic_tabular_data_onboarding_demo = [
-    "core/templates/*.jinja", # report templates
+    "core/templates/*.jinja", # prompt and report templates
     "use_cases/*/data/*.tsv",
 ]
 
