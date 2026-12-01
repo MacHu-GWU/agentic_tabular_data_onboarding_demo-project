@@ -102,6 +102,7 @@ class TestFieldSpec:
     def test_render_for_agent(self):
         text = make_id().render_for_agent()
         assert "field_name: order_id" in text
+        assert "description: Order number." in text
         assert "value: text" in text
         assert "identifier: yes" in text
         assert "exact column names: order_id, Order ID, order no" in text
